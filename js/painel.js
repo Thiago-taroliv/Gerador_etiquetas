@@ -1,39 +1,41 @@
 // Painel: gasto com frete e prazos dos envios, a partir do histórico de pedidos.
 // As contas são feitas aqui no navegador (o volume é pequeno); as datas de cada fase vêm do sql/painel.sql.
 // Prazos só usam datas confirmadas (informadas no despacho / na entrega, ou corrigidas no pedido), a não ser
-// que "Incluir datas não confirmadas" esteja marcado. A aba Retornos (beta) fica no retornos.js.
+// que "Incluir datas não confirmadas" esteja marcado. A aba Retornos (beta) fica no retornos.js
+// e a de Configuração no configuracao.js (que usa os auxiliares exportados daqui).
 import { $, escapeHtml } from './config.js';
 import { carregarDadosPainel } from './db.js';
 import { formatarFrete } from './planilha.js';
 import { abrirVisualizacaoEnvio, abrirModal } from './envioView.js';
 import { renderRetornos } from './retornos.js';
 import { abrirEntregasLote } from './entregasLote.js';
+import { renderConfiguracao, desenharConfiguracao } from './configuracao.js';
 
 let dados = null;          // { pedidos, semColunas, semConfirmacao }
 let carregadoDesde = null; // data mais antiga já carregada
 let carregando = null;
-let visao = 'envios';      // 'envios' | 'retornos'
+let visao = 'envios';      // 'envios' | 'retornos' | 'configuracao'
 let listas = {};           // listas que os números e as pendências abrem, por chave
 
-const DIA = 864e5;
+export const DIA = 864e5;
 const TRANSITO_ALERTA = 7; // dias em trânsito sem entrega marcada para virar pendência
 const brl = v => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const brlCurto = v => v >= 10000
     ? 'R$ ' + (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil'
     : brl(v).replace(/,\d\d$/, '');
 const fmtDias = d => d == null ? '—' : `${d.toLocaleString('pt-BR', { maximumFractionDigits: d < 10 ? 1 : 0 })} dia${d >= 0.95 && d < 1.05 ? '' : 's'}`;
-const fmtData = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '—';
-const media = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
-const mediana = l => {
+export const fmtData = iso => iso ? new Date(iso).toLocaleDateString('pt-BR') : '—';
+export const media = l => l.length ? l.reduce((s, x) => s + x, 0) / l.length : null;
+export const mediana = l => {
     if (!l.length) return null;
     const o = [...l].sort((a, b) => a - b), m = Math.floor(o.length / 2);
     return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2;
 };
-const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const ordenarPt = l => [...new Set(l.map(v => (v || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+export const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+export const ordenarPt = l => [...new Set(l.map(v => (v || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
 // --- Período ---
-function periodo() {
+export function periodo() {
     const hoje = new Date();
     const ini = (a, m, d = 1) => new Date(a, m, d);
     const amanha = ini(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() + 1);
@@ -107,6 +109,7 @@ export async function carregarPainel(recarregar = false) {
     if (recarregar) { dados = null; carregadoDesde = null; }
     mostrarFiltros();
     if (visao === 'retornos') { renderRetornos($('painel_corpo'), recarregar); $('painel_aviso').innerHTML = ''; return; }
+    if (visao === 'configuracao') { renderConfiguracao($('painel_corpo'), recarregar); return; }
     const corpo = $('painel_corpo');
     if (!dados) corpo.innerHTML = '<div class="empty-state">Carregando o painel...</div>';
     const p = periodo();
@@ -117,16 +120,17 @@ export async function carregarPainel(recarregar = false) {
     renderPainel();
 }
 
-// Os filtros do topo só valem para a visão de envios
+// Período, técnico, unidade e tipo valem para Envios e Configuração; transportadora e datas confirmadas, só Envios
 function mostrarFiltros() {
+    $('painel_filtros').style.display = visao === 'retornos' ? 'none' : '';
     document.querySelectorAll('.painel-so-envios').forEach(el => { el.style.display = visao === 'envios' ? '' : 'none'; });
-    $('painel_datas').style.display = visao === 'envios' && $('painel_periodo').value === 'custom' ? 'flex' : 'none';
+    $('painel_datas').style.display = visao !== 'retornos' && $('painel_periodo').value === 'custom' ? 'flex' : 'none';
     document.querySelectorAll('[data-visao]').forEach(b => b.classList.toggle('ativo', b.dataset.visao === visao));
 }
 
 // --- Componentes ---
 // explica: o que o número mede, em uma frase. lista: chave em `listas` (clicar abre os pedidos)
-function tile({ rotulo, valor, sub = '', explica = '', hero = false, lista = null }) {
+export function tile({ rotulo, valor, sub = '', explica = '', hero = false, lista = null }) {
     return `<div class="painel-tile${hero ? ' hero' : ''}${lista ? ' clicavel' : ''}" ${lista ? `onclick="abrirListaPainel('${lista}')" title="Clique para ver os pedidos"` : ''}>
         <div class="painel-tile-rotulo">${rotulo}${lista ? ' <span class="painel-ver">ver ›</span>' : ''}</div>
         <div class="painel-tile-valor">${valor}</div>
@@ -145,17 +149,18 @@ function deltaHtml(atual, anterior) {
 }
 
 // Colunas verticais (um por mês). Rótulo só no maior e no último; o resto no tooltip e na tabela.
-function graficoColunas(barras) {
+// fmt/fmtCurto: formato do valor (padrão R$); b.tip substitui o texto do tooltip
+export function graficoColunas(barras, { fmt = brl, fmtCurto = brlCurto, vazio = 'Nenhum frete registrado nestes meses.' } = {}) {
     const max = Math.max(...barras.map(b => b.valor), 0);
-    if (!max) return '<div class="painel-vazio">Nenhum frete registrado nestes meses.</div>';
+    if (!max) return `<div class="painel-vazio">${vazio}</div>`;
     const iMax = barras.findIndex(b => b.valor === max);
-    const ticks = [max, max / 2].map(v => `<div class="painel-grade" style="bottom:${v / max * 100}%"><span>${brlCurto(v)}</span></div>`).join('');
+    const ticks = [max, max / 2].map(v => `<div class="painel-grade" style="bottom:${v / max * 100}%"><span>${fmtCurto(v)}</span></div>`).join('');
     return `<div class="painel-colunas">
         <div class="painel-colunas-area">
             ${ticks}
             ${barras.map((b, i) => `
-                <div class="painel-coluna" data-tip="${escapeHtml(`${b.rotuloLongo}: ${brl(b.valor)} · ${b.envios} envio(s)`)}">
-                    ${(i === iMax || i === barras.length - 1) && b.valor ? `<span class="painel-coluna-valor" style="bottom:calc(${b.valor / max * 100}% + 4px)">${brlCurto(b.valor)}</span>` : ''}
+                <div class="painel-coluna" data-tip="${escapeHtml(b.tip || `${b.rotuloLongo}: ${fmt(b.valor)} · ${b.envios} envio(s)`)}">
+                    ${(i === iMax || i === barras.length - 1) && b.valor ? `<span class="painel-coluna-valor" style="bottom:calc(${b.valor / max * 100}% + 4px)">${fmtCurto(b.valor)}</span>` : ''}
                     <div class="painel-coluna-barra" style="height:${b.valor / max * 100}%"></div>
                 </div>`).join('')}
         </div>
@@ -164,7 +169,7 @@ function graficoColunas(barras) {
 }
 
 // Barras horizontais com o valor na ponta
-function graficoBarras(barras, vazio) {
+export function graficoBarras(barras, vazio) {
     const max = Math.max(...barras.map(b => b.valor), 0);
     if (!barras.length || !max) return `<div class="painel-vazio">${vazio}</div>`;
     return `<div class="painel-barras">${barras.map(b => `
@@ -177,7 +182,7 @@ function graficoBarras(barras, vazio) {
         </div>`).join('')}</div>`;
 }
 
-function tabela(colunas, linhas) {
+export function tabela(colunas, linhas) {
     return `<details class="painel-tabela"><summary>Ver tabela</summary>
         <table><thead><tr>${colunas.map(c => `<th>${c}</th>`).join('')}</tr></thead>
         <tbody>${linhas.map(l => `<tr>${l.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
@@ -195,7 +200,7 @@ function lista(pedidos, vazio) {
 }
 
 // Guarda uma lista de pedidos para abrir no modal. extra(r): texto da última coluna
-function guardarLista(chave, titulo, explica, pedidos, extra = null) {
+export function guardarLista(chave, titulo, explica, pedidos, extra = null) {
     listas[chave] = { titulo, explica, pedidos, extra };
     return chave;
 }
@@ -216,7 +221,7 @@ function pendencias(itens) {
 }
 
 // --- Filtros ---
-function preencherSelect(id, valores, todos) {
+export function preencherSelect(id, valores, todos) {
     const sel = $(id);
     if (!sel) return '';
     const atual = sel.value;
@@ -466,7 +471,7 @@ window.mudarVisaoPainel = function (v) {
     carregarPainel();
 };
 window.carregarPainel = carregarPainel;
-window.renderPainel = () => dados && visao === 'envios' && renderPainel();
+window.renderPainel = () => visao === 'configuracao' ? desenharConfiguracao() : dados && visao === 'envios' && renderPainel();
 window.abrirListaPainel = abrirLista;
 // Pendências de entrega abrem a tela em lote; depois de salvar, o painel recarrega
 window.abrirEntregasDoPainel = qual => abrirEntregasLote({

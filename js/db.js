@@ -489,6 +489,33 @@ export async function carregarDadosPainel(desde) {
     return null;
 }
 
+// Painel > Configuração: pedidos que chegaram em "Pronto p/ envio" desde a data, com os itens e as datas das fases.
+// Cancelados ficam fora (os juntados em outro pedido viram cancelados e os itens deles já estão no outro).
+// Devolve { pedidos } ou null (ex. sem a coluna fases_em: falta rodar o sql/painel.sql).
+export async function carregarDadosConfiguracao(desde) {
+    const base = 'id, created_at, fase, fase_em, fases_em, despachado_em, entregue_em, frete, rastreio, transportadora, destinatario, unidade, referencia, tipo:dados_completos->>planilha_tipo, itens:dados_completos->items';
+    const buscar = async colunas => {
+        const todos = [];
+        for (let de = 0; ; de += 1000) {
+            const { data, error } = await supabaseClient.from('historico').select(colunas)
+                .neq('fase', 'cancelado')
+                .not('fases_em->pronto', 'is', null)
+                .gte('fases_em->>pronto', desde)
+                .order('created_at', { ascending: true })
+                .range(de, de + 999);
+            if (error) return { error };
+            todos.push(...data);
+            if (data.length < 1000) return { data: todos };
+        }
+    };
+    for (const colunas of [base + ', despacho_confirmado, entrega_confirmada', base]) {
+        const r = await buscar(colunas);
+        if (!r.error) return { pedidos: r.data };
+        console.warn('Painel (configuração):', r.error.message);
+    }
+    return null;
+}
+
 // --- MARCAR ENTREGAS EM LOTE ---
 
 const COLUNAS_ENTREGA = 'id, created_at, destinatario, unidade, referencia, transportadora, rastreio, fase, fase_em, fases_em, despachado_em, entregue_em, entrega:dados_completos->>entrega';
