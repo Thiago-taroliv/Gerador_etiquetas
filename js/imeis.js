@@ -3,6 +3,8 @@
 import { escapeHtml, AppState } from './config.js';
 import { confirmar, pedirCampos } from './dialogo.js';
 import { toast } from './toast.js';
+import { papelDoItem } from './planilha.js';
+import { OPERADORAS, operadoraDoChip } from './veiculos.js';
 
 // Os dois formatos de dado: { tipo: 'simples', imei } e { tipo: 'kit', rastreador, teclado },
 // com chip, iccid e ref opcionais (chip preso ao rastreador e OS/ticket de origem)
@@ -17,10 +19,11 @@ export function linhaImeiHtml(im) {
         im.iccid ? ` data-iccid="${escapeHtml(im.iccid)}"` : ''
     ].join('');
     const chip = im.chip
-        ? `<span class="imei-chip" title="${escapeHtml(im.chip + (im.iccid ? ` — ICCID ${im.iccid}` : ''))}">+ chip</span>` : '';
+        ? `<span class="imei-chip" title="${escapeHtml(im.chip + (im.iccid ? ` — ICCID ${im.iccid}` : ''))}">+ chip${im.iccid ? ` ${escapeHtml(im.iccid)}` : ''}</span>` : '';
     return `<div class="imei-item" data-imei="${escapeHtml(valor)}"${attrs}>
         <div class="imei-texto">${texto}${chip}</div>
         <div class="imei-botoes">
+            <button type="button" class="btn-sm btn-neutral btn-chip" onclick="editarChip(this)" title="${im.chip ? 'Alterar ou tirar o chip deste rastreador' : 'Colocar um chip neste rastreador'}">${im.chip ? 'Editar chip' : '+ Chip'}</button>
             <button type="button" class="btn-sm btn-neutral" onclick="substituirImei(this)" title="Trocar só este número por outro">Substituir</button>
             <button type="button" class="btn-sm btn-danger" onclick="excluirImei(this)" title="Tirar este número, sem colocar outro no lugar">Excluir</button>
         </div>
@@ -38,8 +41,17 @@ export function imeiDaLinha(linha) {
     return { tipo: 'simples', imei: valor, ...extras };
 }
 
+// Rastreador (avulso ou em kit) leva chip; teclado e acessório não
+function itemLevaChip(card) {
+    const desc = card.querySelector('.it-desc')?.value || '';
+    const papel = papelDoItem({ desc, ...(card.dataset.papel ? { papel: card.dataset.papel } : {}) });
+    if (papel === 'kit') return true;
+    return papel === 'rastreador' && !/TECLADO/i.test(desc);
+}
+
 // Resumo acima da lista e rótulo do botão que abre a seção
 export function atualizarResumoImeis(card) {
+    card.classList.toggle('aceita-chip', itemLevaChip(card));
     const n = card.querySelectorAll('.imei-item').length;
     const resumo = card.querySelector('.it-imei-resumo');
     if (resumo) {
@@ -146,6 +158,60 @@ export async function substituirImei(btn) {
     linha.outerHTML = linhaImeiHtml(atualizado);
     sinalizarMudanca();
     toast(`Número substituído.${lembreteDeSalvar()}`, 'success', 6000);
+}
+
+// Adiciona, altera ou tira o chip (operadora + ICCID) preso ao rastreador da linha
+export async function editarChip(btn) {
+    const linha = btn.closest('.imei-item');
+    const card = linha.closest('.item-card');
+    const atual = imeiDaLinha(linha);
+    const numero = atual.tipo === 'kit' ? atual.rastreador : atual.imei;
+    const tinha = !!atual.chip;
+    const operadoraAtual = tinha ? (operadoraDoChip(atual.chip) || atual.chip) : '';
+    const lista = OPERADORAS.join(', ');
+
+    const novos = await pedirCampos({
+        titulo: tinha ? 'Editar chip' : 'Adicionar chip',
+        mensagem: `Rastreador ${numero} (${descricaoDo(card)}).`
+            + (tinha ? '\n\nPara tirar o chip deste rastreador, apague os dois campos.' : ''),
+        sim: tinha ? 'Salvar chip' : 'Adicionar chip',
+        campos: [
+            { nome: 'iccid', rotulo: 'ICCID do chip', valor: atual.iccid || '', placeholder: 'Digite ou bipe o ICCID', focar: true },
+            { nome: 'operadora', rotulo: 'Operadora', valor: operadoraAtual, placeholder: 'Ex.: VIVO, CLARO, TIM', ajuda: `Aceitas: ${lista}.` }
+        ],
+        validar: valores => {
+            const iccid = limparNumero(valores.iccid).replace(/\s/g, '');
+            const op = valores.operadora.trim();
+            if (!iccid && !op) return tinha ? null : { campo: 'iccid', mensagem: 'Digite o ICCID do chip.' };
+            if (!iccid) return { campo: 'iccid', mensagem: 'Digite o ICCID do chip. Para tirar o chip, apague a operadora também.' };
+            if (!/^\d{18,22}[Ff]?$/.test(iccid)) return { campo: 'iccid', mensagem: `ICCID "${iccid}" não parece válido: deve ter de 18 a 22 dígitos.` };
+            if (!op) return { campo: 'operadora', mensagem: 'Informe a operadora do chip.' };
+            if (!operadoraDoChip(op)) return { campo: 'operadora', mensagem: `Operadora não reconhecida. Use uma destas: ${lista}.` };
+            const outros = numerosDasOutrasLinhas(linha);
+            if (outros.has(iccid)) return { campo: 'iccid', mensagem: `O ICCID ${iccid} já está em "${outros.get(iccid)}". Confira o número digitado.` };
+            return null;
+        }
+    });
+    if (!novos) return;
+
+    const iccid = limparNumero(novos.iccid).replace(/\s/g, '');
+    const atualizado = { ...atual };
+    if (!iccid) {
+        if (!tinha) return;
+        delete atualizado.chip;
+        delete atualizado.iccid;
+    } else {
+        const op = operadoraDoChip(novos.operadora);
+        // Mantém a descrição original do estoque (ex. "Chip Vivo -Virtueyes") se a operadora não mudou
+        atualizado.chip = tinha && operadoraDoChip(atual.chip) === op ? atual.chip : `CHIP ${op}`;
+        atualizado.iccid = iccid;
+    }
+    if (atualizado.chip === atual.chip && atualizado.iccid === atual.iccid) return;
+
+    linha.outerHTML = linhaImeiHtml(atualizado);
+    sinalizarMudanca();
+    const acao = !iccid ? 'Chip removido' : tinha ? 'Chip alterado' : 'Chip adicionado';
+    toast(`${acao}.${lembreteDeSalvar()}`, 'success', 6000);
 }
 
 // Uma unidade a menos na quantidade por OS/ticket, para o e-mail continuar separando certo
@@ -289,5 +355,12 @@ export async function limparIMEIs(btn) {
 
 window.substituirImei = substituirImei;
 window.excluirImei = excluirImei;
+window.editarChip = editarChip;
+
+// Descrição mudou: o item pode passar a levar (ou não) chip
+document.addEventListener('change', e => {
+    const card = e.target.closest?.('.item-card');
+    if (card && e.target.classList.contains('it-desc')) card.classList.toggle('aceita-chip', itemLevaChip(card));
+});
 window.procesarIMEIs = procesarIMEIs;
 window.limparIMEIs = limparIMEIs;

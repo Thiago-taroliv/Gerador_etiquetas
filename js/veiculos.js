@@ -24,7 +24,7 @@ export function modeloDoItem(desc) {
 }
 
 // "Chip Vivo -Virtueyes" -> "VIVO"
-const OPERADORAS = ['VIVO', 'CLARO', 'TIM', 'OI', 'ALGAR', 'ARQIA', 'SURF', 'EMNIFY', 'TRANSATEL'];
+export const OPERADORAS = ['VIVO', 'CLARO', 'TIM', 'OI', 'ALGAR', 'ARQIA', 'SURF', 'EMNIFY', 'TRANSATEL'];
 export function operadoraDoChip(chip) {
     const palavras = semAcento(chip).split(/[^A-Z0-9]+/);
     return OPERADORAS.find(o => palavras.includes(o)) || '';

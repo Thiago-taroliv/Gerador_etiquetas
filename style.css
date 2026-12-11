@@ -1084,6 +1084,9 @@ button.secondary:hover {
 .imei-texto strong { display: inline; }
 .imei-botoes { display: flex; gap: 6px; flex-shrink: 0; }
 .imei-botoes .btn-sm { margin: 0; font-family: system-ui, sans-serif; }
+/* Chip só em rastreador (avulso ou kit), ou onde já existe um */
+.imei-item .btn-chip { display: none; }
+.item-card.aceita-chip .btn-chip, .imei-item[data-chip] .btn-chip { display: inline-block; }
 @media (max-width: 600px) {
     .imei-item { flex-direction: column; align-items: stretch; }
     .imei-botoes .btn-sm { flex: 1; }
