@@ -1,7 +1,7 @@
 // Modais de confirmação, aviso e pergunta (substituem confirm(), alert() e prompt() do navegador).
 // Ficam acima de qualquer outro modal; se dois forem pedidos juntos, um espera o outro.
 
-const ICONES = { pergunta: '?', perigo: '!', aviso: '!', erro: '✕', sucesso: '✓' };
+const ICONES = { pergunta: '?', perigo: '!', aviso: '!', erro: '✕', sucesso: '✓', urgente: '⚠' };
 
 let fila = Promise.resolve();
 
@@ -153,7 +153,7 @@ export function confirmar({ titulo, mensagem, detalhe, tipo = 'pergunta', sim = 
     return naFila({ titulo, mensagem, detalhe, tipo, sim, nao });
 }
 
-// Aviso com um botão só. tipo: 'aviso' | 'erro' | 'sucesso'.
+// Aviso com um botão só. tipo: 'aviso' | 'erro' | 'sucesso' | 'urgente' (vermelho, piscando).
 export function avisar({ titulo, mensagem, detalhe, tipo = 'aviso', sim = 'Entendi' }) {
     return naFila({ titulo, mensagem, detalhe, tipo, sim }).then(() => {});
 }

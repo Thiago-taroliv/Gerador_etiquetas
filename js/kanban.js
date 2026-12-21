@@ -4,6 +4,7 @@ import { FASES, FASES_ANTES_DA_SAIDA, ordemFase, rotuloFase, carregarKanban, car
 import { formatarFrete, lerValor } from './planilha.js';
 import { oferecerPixFrete } from './pixFrete.js';
 import { confirmar, pedirCampos } from './dialogo.js';
+import { lembrarPlanilhaEnvio } from './lembretePlanilha.js';
 import { pedidoSemNF, mesmoTecnico, pessoaDoRegistro, inicioJanelaJuncao, pedidoDoHistorico, pedidoDoRascunho, juntarPedidos, precisaNovoEmail, escolherParaJuntar } from './juncao.js';
 import { toast } from './toast.js';
 import { pendenciasEnvio } from './importarEstoque.js';
@@ -533,6 +534,7 @@ export async function moverPedidoPara(id, fase, extrasIniciais = {}) {
         if (sem) toast(`${rotuloEntrega(entregaDe(reg.dados_completos))}: pedido marcado como entregue.`);
         else oferecerPixFrete(reg);
     }
+    if (ok && fase === 'entregue') lembrarPlanilhaEnvio(acharPedido(id) || reg);
     return ok;
 }
 
@@ -670,6 +672,7 @@ async function moverRascunhoPara(draftId, fase) {
 
     await carregarViewKanban();
     if (fase === 'despachado') oferecerPixFrete(acharPedido(salvo.id));
+    if (fase === 'entregue') lembrarPlanilhaEnvio(acharPedido(salvo.id) || salvo);
     return true;
 }
 

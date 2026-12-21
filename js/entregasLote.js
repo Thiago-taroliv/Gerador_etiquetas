@@ -9,6 +9,7 @@ import { abrirModal, abrirVisualizacaoEnvio } from './envioView.js';
 import { sitesRastreio, siteRastreio, urlRastreio, salvarConfiguracao } from './configuracoes.js';
 import { hojeInput, paraInput, deInput, problemaData, dataBR } from './datas.js';
 import { confirmar } from './dialogo.js';
+import { lembrarPlanilhaEnvio } from './lembretePlanilha.js';
 import { toast } from './toast.js';
 
 const DIA = 864e5;
@@ -334,6 +335,7 @@ async function salvar() {
     if (ok) toast(aba === 'transito' ? `${ok} pedido(s) marcado(s) como entregue(s).` : `Datas de ${ok} pedido(s) confirmadas.`);
     if (falhas.length) toast(`${falhas.length} pedido(s) não foram salvos. Verifique a conexão e tente de novo.`, 'error', 6000);
     if (ok) aoSalvar?.();
+    if (ok && aba === 'transito') lembrarPlanilhaEnvio(marcadas.filter(l => feitos.has(l)).map(l => l.reg));
 }
 
 window.abrirEntregasLote = abrirEntregasLote;
