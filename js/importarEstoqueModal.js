@@ -102,7 +102,7 @@ const ROTULO_STATUS = {
 };
 const bloqueadoStatus = st => st === 'gerado' || st === 'anexado';
 
-// --- Adicionar a um pedido que já existe (mesmo técnico, ainda sem NF) ---
+// --- Adicionar a um pedido que já existe (mesmo técnico, ainda não saiu) ---
 const chaveDoAberto = p => (p.origem === 'rascunho' ? 'r:' : 'h:') + p.id;
 
 // Pedidos abertos do técnico deste envio. Fica de fora o rascunho de outro envio desta mesma planilha
@@ -123,13 +123,14 @@ function anexarHtml(g, i) {
     const alvos = alvosDoGrupo(g);
     if (!alvos.length) return '';
     const escolhido = alvoEscolhido(g);
-    const rotulo = p => `${p.referencia || 'Sem referência'} (${p.origem === 'rascunho' ? 'Rascunho' : rotuloFase(p.fase)}${p.pediuNF ? ', NF já pedida' : ''}) · ${(p.dados?.items || p.itens || []).length} item(ns)`;
-    return `<div class="estoque-aviso juncao estoque-acoes">🔗 ${escapeHtml(g.destinatario)} já tem pedido aberto sem NF.
+    const rotulo = p => `${p.referencia || 'Sem referência'} (${p.origem === 'rascunho' ? 'Rascunho' : rotuloFase(p.fase)}${p.nfEmitida ? ', NF já emitida' : p.pediuNF ? ', NF já pedida' : ''}) · ${(p.dados?.items || p.itens || []).length} item(ns)`;
+    return `<div class="estoque-aviso juncao estoque-acoes">🔗 ${escapeHtml(g.destinatario)} já tem pedido aberto.
         <select class="estoque-juntar" onclick="event.stopPropagation()" onchange="anexarEnvioEstoque(${i}, this.value)">
             <option value="">Criar card novo</option>
             ${alvos.map(p => `<option value="${chaveDoAberto(p)}"${escolhido && chaveDoAberto(p) === chaveDoAberto(escolhido) ? ' selected' : ''}>Adicionar a ${escapeHtml(rotulo(p))}</option>`).join('')}
         </select>
-        ${escolhido?.pediuNF ? '<div>⚠ A NF desse pedido já foi pedida: depois, envie o e-mail de novo com tudo junto.</div>' : ''}
+        ${escolhido?.nfEmitida ? '<div>⚠ A NF desse pedido já foi emitida: depois, peça uma NF nova com tudo ou envie as notas juntas.</div>'
+            : escolhido?.pediuNF ? '<div>⚠ A NF desse pedido já foi pedida: depois, envie o e-mail de novo com tudo junto.</div>' : ''}
     </div>`;
 }
 
@@ -145,10 +146,11 @@ function reagrupar() {
     definirRegrasEntrega(config('entrega_regras'));
     grupos = agruparEnviosEstoque(registros, resolverItem, chaveDoReg).map(g => ({ ...g, ...acharCadastro(g.destinatario), status: null }));
     grupos.forEach(g => { aplicarKit(g); g.status = statusDoGrupo(g); });
-    // Envio novo de técnico que já tem pedido aberto sem NF: sugere adicionar a ele (o mais recente)
+    // Envio novo de técnico que já tem pedido aberto sem NF emitida: sugere adicionar a ele (o mais recente).
+    // Pedido com NF emitida fica só como opção no select.
     grupos.forEach(g => {
         if (anexar.has(g.chave)) return;
-        const [alvo] = alvosDoGrupo(g);
+        const alvo = alvosDoGrupo(g).find(p => !p.nfEmitida);
         if (alvo) anexar.set(g.chave, chaveDoAberto(alvo));
     });
     marcados = new Set(grupos.filter(g => g.status === 'novo' || g.status === 'atualizar').map(g => g.chave));

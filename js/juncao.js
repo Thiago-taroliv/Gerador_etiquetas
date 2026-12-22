@@ -1,4 +1,4 @@
-// Junção de pedidos do mesmo técnico ainda sem NF, para tudo sair num envio só.
+// Junção de pedidos do mesmo técnico que ainda não saíram (com ou sem NF emitida), para tudo sair num envio só.
 // Caminhos: alerta ao pedir a NF (no formulário), botão "Juntar" e arrastar card sobre card (kanban),
 // e "Adicionar a pedido existente" na importação do estoque. "Separar" desfaz pelo detalhe do pedido.
 import { AppState, $, escapeHtml } from './config.js';
@@ -10,8 +10,8 @@ import { confirmar } from './dialogo.js';
 import { rascunhoDoPedido } from './kanban.js';
 import { semEnvio } from './entrega.js';
 
-// Pedido do quadro que ainda pode juntar: não saiu, não foi juntado a outro e a NF não foi emitida
-export const pedidoSemNF = reg => !!reg && FASES_ANTES_DA_SAIDA.includes(reg.fase) && !reg.mesclado_em && !reg.status?.nf_emitida;
+// Pedido do quadro que ainda pode juntar: não saiu e não foi juntado a outro (a NF pode já ter sido emitida)
+export const pedidoJuntavel = reg => !!reg && FASES_ANTES_DA_SAIDA.includes(reg.fase) && !reg.mesclado_em;
 
 AppState.juncaoPendente = []; // pedidos já juntados no formulário, fechados ao enviar o e-mail
 
@@ -42,7 +42,7 @@ export function pedidoDoHistorico(r) {
     return {
         origem: 'historico', id: r.id, referencia: r.referencia, unidade: r.unidade,
         dados: r.dados_completos, itens: r.itens, fase: r.fase, fase_em: r.fase_em,
-        pediuNF: !!r.status?.email, email_em: r.status?.email_em || r.fase_em, created_at: r.created_at
+        pediuNF: !!r.status?.email || !!r.status?.nf_emitida, nfEmitida: !!r.status?.nf_emitida, email_em: r.status?.email_em || r.fase_em, created_at: r.created_at
     };
 }
 export function pedidoDoRascunho(r) {
@@ -53,7 +53,7 @@ export function pedidoDoRascunho(r) {
     };
 }
 
-// Pedidos sem NF (da janela da junção) do técnico informado. base: retorno de carregarCandidatosJuncao.
+// Pedidos abertos (da janela da junção) do técnico informado. base: retorno de carregarCandidatosJuncao.
 // pessoa.semEnvio: retirada / instalação na Ranor só junta com outro pedido sem envio (e vice-versa)
 export function pedidosAbertosDoTecnico(base, pessoa) {
     return [
@@ -63,7 +63,7 @@ export function pedidosAbertosDoTecnico(base, pessoa) {
         && semEnvio(p.dados) === !!pessoa.semEnvio);
 }
 
-// Pedidos do mesmo técnico, sem NF, que ainda não estão neste envio (o que está no formulário)
+// Pedidos abertos do mesmo técnico que ainda não estão neste envio (o que está no formulário)
 async function buscarPedidosMesmoTecnico(dados) {
     const base = await carregarCandidatosJuncao(inicioJanelaJuncao());
     if (!base) return [];
@@ -235,12 +235,16 @@ function perguntarJuncao(nome, candidatos, manual = false) {
     $('btn-juncao-juntar').textContent = manual ? 'Juntar' : 'Juntar neste envio';
     const linhas = candidatos.map((c, idx) => {
         const qtd = (c.dados?.items || c.itens || []).length;
-        const situacao = c.pediuNF
+        const situacao = c.nfEmitida
+            ? `${rotuloFase(c.fase)} (NF já emitida)`
+            : c.pediuNF
             ? `${rotuloFase(c.fase)} (e-mail enviado há ${diasDesde(c.email_em || c.fase_em)} dia(s))`
             : c.origem === 'rascunho' ? 'Rascunho' : rotuloFase(c.fase);
+        // Ao pedir a NF, pedido com NF já emitida vem desmarcado: juntá-lo pede nota nova para os itens dele
+        const marcado = manual || !c.nfEmitida;
         return `
             <label class="juncao-item">
-                <input type="checkbox" data-idx="${idx}" checked>
+                <input type="checkbox" data-idx="${idx}"${marcado ? ' checked' : ''}>
                 <span>
                     <strong>${escapeHtml(c.referencia || 'Sem referência')}</strong>
                     ${c.unidade ? ` &middot; ${escapeHtml(c.unidade)}` : ''} &middot; ${qtd} item(ns)
@@ -251,7 +255,8 @@ function perguntarJuncao(nome, candidatos, manual = false) {
 
     $('modal-juncao-body').innerHTML = `
         <p class="juncao-aviso">⚠ Há ${candidatos.length} outro(s) pedido(s) para
-            <strong>${escapeHtml(nome)}</strong> sem NF emitida. Juntar faz tudo sair num envio só.</p>
+            <strong>${escapeHtml(nome)}</strong> que ainda não saíram. Juntar faz tudo sair num envio só.</p>
+        ${candidatos.some(c => c.nfEmitida) ? '<p class="juncao-aviso">Pedido com NF já emitida: ao juntar, a nota dele passa a não bater com os itens do envio. Peça uma NF nova com tudo ou envie as notas juntas.</p>' : ''}
         ${linhas}`;
     $('modal-juncao').style.display = 'flex';
 

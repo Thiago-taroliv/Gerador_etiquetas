@@ -301,7 +301,7 @@ export async function carregarKanban() {
     return data || [];
 }
 
-// Pedidos sem NF emitida mexidos desde a data informada (candidatos a junção)
+// Pedidos antes da saída mexidos desde a data informada (candidatos a junção, mesmo com NF emitida)
 export async function carregarCandidatosJuncao(desde) {
     const [hist, rasc] = await Promise.all([
         supabaseClient.from('historico').select('*')
@@ -316,7 +316,7 @@ export async function carregarCandidatosJuncao(desde) {
     }
     // Rascunho já gerado aparece pelo registro do histórico
     return {
-        historico: (hist.data || []).filter(r => !r.status?.nf_emitida),
+        historico: hist.data || [],
         rascunhos: (rasc.data || []).filter(r => !r.dados_completos?.historico_id)
     };
 }

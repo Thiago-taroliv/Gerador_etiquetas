@@ -5,7 +5,7 @@ import { formatarFrete, lerValor } from './planilha.js';
 import { oferecerPixFrete } from './pixFrete.js';
 import { confirmar, pedirCampos } from './dialogo.js';
 import { lembrarPlanilhaEnvio } from './lembretePlanilha.js';
-import { pedidoSemNF, mesmoTecnico, pessoaDoRegistro, inicioJanelaJuncao, pedidoDoHistorico, pedidoDoRascunho, juntarPedidos, precisaNovoEmail, escolherParaJuntar } from './juncao.js';
+import { pedidoJuntavel, mesmoTecnico, pessoaDoRegistro, inicioJanelaJuncao, pedidoDoHistorico, pedidoDoRascunho, juntarPedidos, precisaNovoEmail, escolherParaJuntar } from './juncao.js';
 import { toast } from './toast.js';
 import { pendenciasEnvio } from './importarEstoque.js';
 import { prazosAtraso } from './configuracoes.js';
@@ -175,12 +175,12 @@ function nivelAtraso(fase, dias) {
     return 0;
 }
 
-// Pedidos sem NF na janela da junção, para o selo "mesmo técnico"
+// Pedidos abertos (com ou sem NF) na janela da junção, para o selo "mesmo técnico"
 function candidatosJuncao() {
     const desde = new Date(inicioJanelaJuncao());
     const recente = (...datas) => datas.some(d => d && new Date(d) >= desde);
     return [
-        ...pedidos.filter(r => pedidoSemNF(r) && recente(r.created_at, r.fase_em))
+        ...pedidos.filter(r => pedidoJuntavel(r) && recente(r.created_at, r.fase_em))
             .map(r => ({ chave: 'h:' + r.id, pessoa: pessoaDoRegistro(r), sem: semEnvio(r.dados_completos) })),
         ...rascunhos.filter(r => recente(r.created_at))
             .map(r => ({ chave: 'r:' + r.id, pessoa: pessoaDoRegistro(r), sem: semEnvio(r.dados_completos) }))
@@ -230,10 +230,10 @@ function cardHtml(reg, chave, grupos, { rascunho = false } = {}) {
         ? `<span class="kanban-tag nf nf-${nf}" title="${nf === 'emitida' ? 'NF emitida. Clique para desmarcar.' : 'Clique quando a NF for emitida.'}"
                  onclick="event.stopPropagation(); alternarNFDoCard('${reg.id}')">🧾 ${ROTULOS_NF[nf]}</span>` : '';
     const seloJuncao = outros ? `
-        <span class="kanban-tag juncao" title="Outros pedidos sem NF para este técnico. Clique para destacar." onclick="event.stopPropagation(); destacarMesmoTecnico('${chave}')">🔗 +${outros.length}</span>
+        <span class="kanban-tag juncao" title="Outros pedidos abertos para este técnico. Clique para destacar." onclick="event.stopPropagation(); destacarMesmoTecnico('${chave}')">🔗 +${outros.length}</span>
         <span class="kanban-tag juncao juntar" title="Juntar com os outros pedidos deste técnico, para pedir uma NF só. Também dá para arrastar um card sobre o outro." onclick="event.stopPropagation(); juntarPedidoDoKanban('${chave}')">Juntar</span>` : '';
     const arrastar = `draggable="true" ondragstart="kanbanDragStart(event, '${rascunho ? 'r:' : ''}${reg.id}')" ondragend="kanbanDragEnd(event)"`;
-    // Soltar outro card em cima deste junta os dois (se forem do mesmo técnico e sem NF)
+    // Soltar outro card em cima deste junta os dois (se forem do mesmo técnico e ainda não saíram)
     const soltar = `ondragover="kanbanDragOverCard(event, '${chave}')" ondragleave="kanbanDragLeaveCard(event)" ondrop="kanbanDropCard(event, '${chave}')"`;
 
     const sub = [
@@ -399,10 +399,10 @@ function pedidoDoCard(chave) {
 
 const chaveDoPedido = p => (p.origem === 'rascunho' ? 'r:' : 'h:') + p.id;
 
-function semNF(chave) {
+function juntavel(chave) {
     if (semEnvio(registroDaChave(chave)?.dados_completos)) return false; // não pede NF: não junta
     if (chave.startsWith('r:')) return true;
-    return pedidoSemNF(acharPedido(chave.slice(2)));
+    return pedidoJuntavel(acharPedido(chave.slice(2)));
 }
 
 // Algum dos cards está no formulário? Juntar por fora deixaria o formulário desatualizado
@@ -424,7 +424,10 @@ async function executarJuncao(chaveAlvo, outrasChaves) {
     destacado = null;
     await carregarViewKanban();
     if (!id) return;
-    toast(precisaNovoEmail(alvo, outros)
+    const emitida = [alvo, ...outros].some(p => p.nfEmitida);
+    toast(emitida
+        ? 'Pedidos juntados em um só. Uma das NFs já tinha sido emitida: confira os volumes e peça uma NF nova com tudo (abra o pedido e envie o e-mail de novo) ou envie as notas juntas.'
+        : precisaNovoEmail(alvo, outros)
         ? 'Pedidos juntados em um só. A NF já tinha sido pedida: abra o pedido, confira os volumes e envie o e-mail de novo (ele avisa o financeiro para desconsiderar os pedidos anteriores).'
         : 'Pedidos juntados em um só. Confira os volumes antes de pedir a NF.', 'success', 10000);
 }
@@ -433,7 +436,7 @@ window.juntarPedidoDoKanban = async function (chave) {
     const alvo = pedidoDoCard(chave);
     const candidatos = (gruposMesmoTecnico()[chave] || []).map(pedidoDoCard).filter(Boolean);
     if (!alvo || !candidatos.length) {
-        toast('Nenhum outro pedido sem NF para este técnico.', 'warning');
+        toast('Nenhum outro pedido aberto para este técnico.', 'warning');
         return;
     }
     if (abertoNoFormulario([chave, ...candidatos.map(chaveDoPedido)])) {
@@ -444,13 +447,13 @@ window.juntarPedidoDoKanban = async function (chave) {
     if (escolhidos) await executarJuncao(chave, escolhidos.map(chaveDoPedido));
 };
 
-// Card arrastado sobre outro: dá para juntar se forem do mesmo técnico e os dois ainda sem NF.
+// Card arrastado sobre outro: dá para juntar se forem do mesmo técnico e os dois ainda não saíram.
 // Se não der, o card de baixo não "pega" o arraste e a coluna move de fase, como sempre.
 let chaveArrastada = null;
 
 function podeJuntarCom(chave) {
     const a = chaveArrastada;
-    if (!a || a === chave || !semNF(a) || !semNF(chave)) return false;
+    if (!a || a === chave || !juntavel(a) || !juntavel(chave)) return false;
     const ra = registroDaChave(a), rb = registroDaChave(chave);
     return !!ra?.dados_completos && !!rb?.dados_completos && mesmoTecnico(pessoaDoRegistro(ra), pessoaDoRegistro(rb));
 }
@@ -480,7 +483,8 @@ window.kanbanDropCard = async function (ev, chave) {
     const ok = await confirmar({
         titulo: 'Juntar estes pedidos?',
         mensagem: `Os itens de "${nome(ro)}" vão para "${nome(ra)}", e o card de "${nome(ro)}" sai do quadro.`,
-        detalhe: ([ro, ra].some(r => r.status?.email) ? 'A NF de um deles já foi pedida: depois, envie o e-mail de novo com tudo junto. ' : '')
+        detalhe: ([ro, ra].some(r => r.status?.nf_emitida) ? 'A NF de um deles já foi emitida: depois, peça uma NF nova com tudo ou envie as notas juntas. '
+            : [ro, ra].some(r => r.status?.email) ? 'A NF de um deles já foi pedida: depois, envie o e-mail de novo com tudo junto. ' : '')
             + 'Dá para separar depois, no detalhe do pedido.',
         sim: 'Juntar',
         nao: 'Cancelar'

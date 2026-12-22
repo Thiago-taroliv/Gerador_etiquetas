@@ -25,10 +25,10 @@ Menu: **Pedidos** (quadro) · **Painel** · **Histórico** · **Cadastros**. Com
 - **Retornos (beta)** (no Painel): o que deve voltar no lugar do que foi enviado em MAN, COR e FOR, por técnico ou por unidade, com "Recebido" para dar baixa. Só contam os envios despachados a partir da data de início (Cadastros > Configurações; padrão 24/11/2026)
 - **Histórico**: busca no banco (destinatário, unidade, OS/ticket, rastreio, IMEI) e filtros de período, fase e tipo; clicar abre o resumo do envio só para leitura (linha do tempo, destinatário, itens com IMEIs); "Ver como planilha" mostra os envios no modelo da planilha de envio, também só leitura
 - **Kanban enxuto**: ocupa a largura da tela, cada coluna mostra os 8 pedidos mais recentes (atrasados e juntáveis sempre aparecem) com "Ver mais", rola por dentro e mostra no cabeçalho o total de pedidos e itens. Filtros por destinatário e transportadora
-- **Junção de pedidos** do mesmo técnico ainda sem NF (últimos dias, configurável; mesmo CPF/CNPJ ou mesmo nome), para pedir uma nota só:
+- **Junção de pedidos** do mesmo técnico que ainda não saíram, mesmo com a NF já emitida (últimos dias, configurável; mesmo CPF/CNPJ ou mesmo nome), para pedir uma nota só:
   - no kanban, pelo botão "Juntar" do card ou arrastando um card sobre o outro: grava na hora, o card juntado sai do quadro
   - ao pedir a NF, o sistema avisa e oferece juntar; "Enviar só este" pede confirmação
-  - na importação do estoque, um envio de técnico que já tem pedido aberto sem NF é adicionado a ele (dá para escolher "Criar card novo")
+  - na importação do estoque, um envio de técnico que já tem pedido aberto sem NF emitida é adicionado a ele (dá para escolher "Criar card novo" ou um pedido com NF já emitida)
   - se a NF já tinha sido pedida, o próximo e-mail avisa o financeiro para desconsiderar os pedidos anteriores
   - "Separar", na Situação do pedido, desfaz: os itens saem e o pedido volta a ter card próprio
 - Geração automática de **etiquetas de envio** (com suporte a múltiplos volumes)
