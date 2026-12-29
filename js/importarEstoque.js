@@ -195,8 +195,8 @@ export function agruparEnviosEstoque(registros, resolverItem, chaveDoReg = chave
         if (motivos.length > 1) avisos.push(`Motivos diferentes no mesmo envio (${motivos.join(', ')}): usado "${motivos[0]}".`);
         const tipo = motivoParaTipo(motivos[0]);
         if (motivos[0] && !tipo) avisos.push(`Motivo "${motivos[0]}" sem Tipo correspondente: preencha o Tipo à mão.`);
-        // Retirada / instalação na Ranor (ex. Rfleet): regra de Configurações sobre produto, cliente e motivo
-        const entrega = entregaDoEnvio(linhas.flatMap(l => [l.produto, l.clienteInicial, l.motivo]));
+        // Retirada / instalação na Ranor (ex. Rfleet): regra de Configurações sobre produto, clientes, destinatário e motivo
+        const entrega = entregaDoEnvio(linhas.flatMap(l => [l.produto, l.clienteInicial, l.clienteFinal, l.destinatario, l.motivo]));
         const destinos = unicos(linhas.map(l => l.destinatario));
         if (destinos.length > 1) avisos.push(`Destinatários diferentes no mesmo envio (${destinos.join(', ')}): usado "${p.destinatario}".`);
 

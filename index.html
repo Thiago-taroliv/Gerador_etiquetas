@@ -268,7 +268,7 @@
                                 <legend>Dados Adicionais</legend>
 
                                 <label>Forma de saída</label>
-                                <select id="entrega" onchange="atualizarFormaEntrega()" title="Retirada e instalação na Ranor não pedem NF nem etiqueta, e vão direto para Entregue">
+                                <select id="entrega" onchange="escolherFormaEntrega()" title="Retirada e instalação na Ranor não pedem NF nem etiqueta, e vão direto para Entregue">
                                     <option value="transportadora">Transportadora</option>
                                     <option value="retirada">Retirada na Ranor (cliente/técnico busca)</option>
                                     <option value="instalacao">Instalação na Ranor</option>
@@ -294,8 +294,9 @@
                                 <input id="reference" type="text" placeholder="Ex: 465">
 
                                 <div id="carrier_wrap">
-                                    <label>Transportadora</label>
-                                    <input id="carrier" type="text" value="Jadlog">
+                                    <label for="carrier">Transportadora
+                                        <button type="button" class="label-mais" onclick="novaTransportadora()" title="Adicionar outra transportadora à lista" aria-label="Adicionar outra transportadora">+</button></label>
+                                    <select id="carrier"></select>
                                 </div>
 
                                 <label>Recebedor/Responsável (assinatura)</label>

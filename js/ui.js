@@ -1,10 +1,10 @@
 import { $, escapeHtml, AppState } from './config.js';
-import { config, remetentes, remetentePadrao, remetentePorId, remetentePorCnpj } from './configuracoes.js';
+import { config, remetentes, remetentePadrao, remetentePorId, remetentePorCnpj, transportadoras, mesmaTransportadora, adicionarTransportadora } from './configuracoes.js';
 import { searchItems, getItems, addItem as addItemToDB } from './items.js';
 import { toast } from './toast.js';
-import { confirmar } from './dialogo.js';
+import { confirmar, pedirCampos } from './dialogo.js';
 import { linhaImeiHtml, imeiDaLinha, atualizarResumoImeis, sinalizarMudanca } from './imeis.js';
-import { semEnvio } from './entrega.js';
+import { semEnvio, entregaDe, entregaDoEnvio, definirRegrasEntrega, rotuloEntrega } from './entrega.js';
 
 // Foto do formulário na última vez que foi carregado ou salvo (null = envio novo, ainda sem base)
 let formularioBase = null;
@@ -35,6 +35,70 @@ export function popularSelectRemetentes() {
         + '<option value="custom">Personalizado</option>';
     sel.value = [...sel.options].some(o => o.value === atual) ? atual : (remetentePadrao()?.id || 'custom');
 }
+
+// --- Transportadora ---
+// Refaz as opções e seleciona o valor; um nome fora da lista (pedido antigo) entra só neste formulário
+export function definirTransportadora(valor) {
+    const sel = $('carrier');
+    const v = String(valor || '').trim() || config('transportadora_padrao');
+    const nomes = transportadoras();
+    const escolhida = nomes.find(n => mesmaTransportadora(n, v)) || v;
+    if (!nomes.includes(escolhida)) nomes.push(escolhida);
+    sel.innerHTML = nomes.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+    sel.value = escolhida;
+}
+export const atualizarTransportadoras = () => definirTransportadora($('carrier').value);
+
+// Botão "+" do campo Transportadora
+window.novaTransportadora = async function () {
+    const r = await pedirCampos({
+        titulo: 'Adicionar transportadora',
+        mensagem: 'Ela passa a aparecer na lista em todos os pedidos.',
+        sim: 'Adicionar',
+        campos: [{ nome: 'nome', rotulo: 'Nome', placeholder: 'Ex: Braspress' }],
+        validar: v => /[\p{L}\p{N}]/u.test(v.nome) ? null : 'Informe o nome.'
+    });
+    if (!r) return;
+    const existe = transportadoras().some(n => mesmaTransportadora(n, r.nome));
+    const ok = existe || await adicionarTransportadora(r.nome);
+    definirTransportadora(r.nome);
+    $('carrier').dispatchEvent(new Event('change', { bubbles: true }));
+    if (existe) toast('Essa transportadora já estava na lista.');
+    else if (ok) toast(`"${r.nome}" adicionada à lista.`);
+    else toast('Não foi possível salvar na lista: ela vale só para este pedido.', 'warning');
+};
+
+// --- Campos que se preenchem sozinhos: forma de saída e recebedor ---
+let entregaManual = false; // a forma foi escolhida à mão: não muda mais sozinha
+let ultimoDestinatario = '';
+
+// Forma de saída pelas regras de Configurações (padrão: Rfleet = retirada; o resto, transportadora)
+export function entregaSugerida(d) {
+    definirRegrasEntrega(config('entrega_regras'));
+    return entregaDoEnvio([d.dest_name, d.unit_name, d.planilha_cliente, ...(d.items || []).flatMap(it => [it.desc, it.client])]);
+}
+
+// Chamado a cada mudança no formulário
+export function sincronizarAutomaticos() {
+    // O recebedor acompanha o destinatário até alguém escrever outro nome
+    const nome = $('dest_name').value.trim();
+    if (nome !== ultimoDestinatario) {
+        const atual = $('receiver').value.trim();
+        if (!atual || atual === ultimoDestinatario) $('receiver').value = nome;
+        ultimoDestinatario = nome;
+    }
+    if (entregaManual) return;
+    const sugerida = entregaSugerida(collectData());
+    if (sugerida === $('entrega').value) return;
+    $('entrega').value = sugerida;
+    atualizarFormaEntrega();
+    toast(`Forma de saída: ${rotuloEntrega(sugerida)}.`);
+}
+
+window.escolherFormaEntrega = function () {
+    entregaManual = true;
+    atualizarFormaEntrega();
+};
 
 export function onSenderChange() {
     const v = $('sender_select').value;
@@ -384,10 +448,13 @@ export function preencherFormulario(dados) {
     try { window.toggleReferenceInput(); } catch(e){}
     $('reference').value = String(dados.reference || '');
     $('total_vol').value = dados.total_vol === '' ? '' : (dados.total_vol || 1);
-    $('carrier').value = dados.carrier || config('transportadora_padrao');
+    definirTransportadora(dados.carrier);
     if ($('entrega')) $('entrega').value = semEnvio(dados) ? dados.entrega : 'transportadora';
     atualizarFormaEntrega();
-    $('receiver').value = dados.receiver || '';
+    $('receiver').value = dados.receiver || dados.dest_name || '';
+    ultimoDestinatario = $('dest_name').value.trim();
+    // Forma gravada diferente da regra foi escolha de alguém (ou veio do motivo do estoque): fica como está
+    entregaManual = entregaDe(dados) !== entregaSugerida(dados);
     if ($('doc-selector')) $('doc-selector').value = dados.doc_type || '';
     if ($('planilha_cliente')) $('planilha_cliente').value = dados.planilha_cliente || '';
     if ($('planilha_tipo')) $('planilha_tipo').value = dados.planilha_tipo || '';
@@ -416,7 +483,9 @@ export function limparFormulario() {
     try { window.toggleReferenceInput(); } catch(e){}
     $('reference').value = '';
     $('total_vol').value = 1;
-    $('carrier').value = config('transportadora_padrao');
+    definirTransportadora('');
+    entregaManual = false;
+    ultimoDestinatario = '';
     if ($('entrega')) $('entrega').value = 'transportadora';
     atualizarFormaEntrega();
 }

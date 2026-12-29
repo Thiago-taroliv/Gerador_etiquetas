@@ -91,6 +91,21 @@ label {
     font-weight: 600;
 }
 
+/* Botão "+" discreto dentro do label */
+.label-mais {
+    margin: 0 0 0 4px;
+    padding: 0 6px;
+    font-size: 13px;
+    line-height: 16px;
+    font-weight: 600;
+    color: #888;
+    background: none;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    box-shadow: none;
+}
+.label-mais:hover { color: #1a56b0; border-color: #1a56b0; background: none; transform: none; box-shadow: none; }
+
 input[type=text],
 input[type=date],
 input[type=number],

@@ -492,7 +492,7 @@ function montarDados(g) {
         dest_addr1: g.cad?.endereco_linha1 || '',
         dest_addr2: g.cad?.endereco_linha2 || '',
         dest_phone: g.cad?.contato || '',
-        total_vol: '', carrier: '', receiver: '', doc_type: ''
+        total_vol: '', carrier: '', receiver: g.destinatario || '', doc_type: ''
     };
     // Só os itens mantidos vão para o rascunho; os descartados ficam anotados para a próxima reimportação
     const dados = grupoEstoqueParaFormulario({ ...g, itens: itensMantidos(g), versao: versaoDoEnvio(g) }, base);

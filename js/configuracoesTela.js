@@ -1,9 +1,9 @@
 // Tela Cadastros > Configurações: um cartão por configuração (salvar / restaurar padrão)
 // e as receitas de kit. Os valores ficam em js/configuracoes.js e js/kitReceitas.js.
 import { $, escapeHtml } from './config.js';
-import { config, PADROES, infoConfiguracao, salvarConfiguracao, restaurarPadrao, configuracoesNoBanco, carregarConfiguracoes, prazosAtraso } from './configuracoes.js';
+import { config, PADROES, infoConfiguracao, salvarConfiguracao, restaurarPadrao, configuracoesNoBanco, carregarConfiguracoes, prazosAtraso, transportadoras, semRepetir } from './configuracoes.js';
 import { carregarReceitas, salvarReceita, excluirReceita, receitasSalvasNoBanco } from './kitReceitas.js';
-import { popularSelectRemetentes, onSenderChange, validarDoc } from './ui.js';
+import { popularSelectRemetentes, onSenderChange, validarDoc, atualizarTransportadoras } from './ui.js';
 import { FASES } from './db.js';
 import { TIPOS } from './planilha.js';
 import { FORMAS_ENTREGA } from './entrega.js';
@@ -79,7 +79,7 @@ const CARTOES = {
     },
     entrega_regras: {
         titulo: 'Retirada / instalação na Ranor',
-        ajuda: 'Envios da planilha de estoque que não vão por transportadora: vale a primeira regra cujo texto aparece no PRODUTO, CLIENTE INICIAL ou MOTIVO (sem diferenciar acento e maiúsculas). Esses pedidos não pedem NF nem etiqueta e vão direto para Entregue. Dá para mudar em cada pedido, no formulário.',
+        ajuda: 'Pedidos que não vão por transportadora: vale a primeira regra cujo texto aparece no destinatário, no cliente/unidade ou nos itens do pedido; na planilha de estoque, também no PRODUTO e no MOTIVO (sem diferenciar acento e maiúsculas). Esses pedidos não pedem NF nem etiqueta e vão direto para Entregue. Dá para mudar em cada pedido, no formulário.',
         campos: v => `${v.map((r, i) => `
             <div class="cfg-linha">
                 <input type="text" placeholder="Texto (ex. Rfleet)" value="${escapeHtml(r.contem)}" oninput="cfgCampo('entrega_regras', ${i}, 'contem', this.value)">
@@ -141,7 +141,17 @@ const CARTOES = {
         ajuda: 'Vem preenchida no Novo pedido.',
         campos: v => `<input type="text" value="${escapeHtml(v)}" oninput="cfgValor('transportadora_padrao', this.value)">`,
         limpar: v => String(v || '').trim(),
-        validar: v => v ? null : 'Informe a transportadora.'
+        validar: v => v ? null : 'Informe a transportadora.',
+        depois: () => atualizarTransportadoras()
+    },
+    transportadoras: {
+        titulo: 'Lista de transportadoras',
+        ajuda: 'Opções do campo Transportadora no pedido, uma por linha. Enquanto a lista não é salva, entram também as já usadas nos pedidos. O botão "+" do formulário acrescenta aqui.',
+        inicial: () => transportadoras(),
+        campos: v => `<textarea rows="${Math.max(4, v.length)}" oninput="cfgValor('transportadoras', this.value.split(/\\n/))">${escapeHtml(v.join('\n'))}</textarea>`,
+        limpar: v => semRepetir(v),
+        validar: v => v.length ? null : 'Informe pelo menos uma transportadora.',
+        depois: () => atualizarTransportadoras()
     },
     email_textos: {
         titulo: 'Textos do e-mail ao financeiro',
@@ -184,7 +194,7 @@ export async function renderConfiguracoes() {
     el.innerHTML = '<div class="empty-state">Carregando...</div>';
     await carregarConfiguracoes();
     receitas = await carregarReceitas(true);
-    edicao = Object.fromEntries(Object.keys(CARTOES).map(k => [k, k === 'kanban_atraso' ? prazosAtraso() : clonar(config(k))]));
+    edicao = Object.fromEntries(Object.keys(CARTOES).map(k => [k, k === 'kanban_atraso' ? prazosAtraso() : CARTOES[k].inicial?.() || clonar(config(k))]));
     render();
 }
 
@@ -255,7 +265,7 @@ window.cfgRestaurar = async function (chave) {
     });
     if (!ok) return;
     if (!(await restaurarPadrao(chave))) { toast('Não foi possível restaurar.', 'error'); return; }
-    edicao[chave] = clonar(PADROES[chave]);
+    edicao[chave] = c.inicial?.() || clonar(PADROES[chave]);
     c.depois?.();
     toast(`${c.titulo}: padrão restaurado.`);
     renderCartao(chave);

@@ -2,8 +2,8 @@ import { supabaseClient, $ } from './config.js';
 import { carregarDestinatarios, popularSelectDestinatarios } from './db.js';
 import { initializeItems, renderItemsCRUD } from './items.js';
 import { desligarTempoReal } from './kanban.js';
-import { carregarConfiguracoes, config } from './configuracoes.js';
-import { popularSelectRemetentes, onSenderChange, formularioAlterado } from './ui.js';
+import { carregarConfiguracoes, carregarTransportadorasUsadas, PADROES } from './configuracoes.js';
+import { popularSelectRemetentes, onSenderChange, formularioAlterado, definirTransportadora, atualizarTransportadoras } from './ui.js';
 import { confirmar } from './dialogo.js';
 import { toast } from './toast.js';
 
@@ -16,7 +16,8 @@ export async function checkSession() {
         await carregarConfiguracoes();
         popularSelectRemetentes();
         onSenderChange();
-        if (!$('carrier').value.trim() || $('carrier').value === 'Jadlog') $('carrier').value = config('transportadora_padrao');
+        definirTransportadora($('carrier').value === PADROES.transportadora_padrao ? '' : $('carrier').value);
+        carregarTransportadorasUsadas().then(atualizarTransportadoras);
         carregarDestinatarios();
         // Items só podem ser lidos depois do login (RLS)
         initializeItems().then(() => renderItemsCRUD('items_list'));

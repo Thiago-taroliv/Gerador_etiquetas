@@ -2,6 +2,7 @@
 // Sem linha no banco (ou sem a tabela) vale o padrão daqui, então o programa funciona igual.
 // carregarConfiguracoes roda uma vez depois do login; config(chave) é síncrona.
 import { supabaseClient } from './config.js';
+import { FORMAS_ENTREGA } from './entrega.js';
 
 export const PADROES = {
     // E-mails do financeiro que recebem o pedido de nota fiscal
@@ -28,6 +29,8 @@ export const PADROES = {
     // Pedidos do mesmo técnico nos últimos N dias são oferecidos para juntar
     juncao_dias: 7,
     transportadora_padrao: 'Jadlog',
+    // Opções do campo Transportadora. Enquanto a lista não é salva, entram também as já usadas nos pedidos.
+    transportadoras: ['Jadlog', 'Correios', 'Sedex', 'Sedex 12'],
     // Textos fixos do e-mail ao financeiro
     email_textos: { assunto: 'Nota fiscal para envio', saudacao: 'Olá financeiro,' },
     // Planilha de importação de veículos: Chip_Telefone fixo e o nome do cliente na plataforma por unidade
@@ -95,6 +98,46 @@ export async function restaurarPadrao(chave) {
     return true;
 }
 
+// --- Transportadoras (opções do campo no formulário) ---
+let usadas = null; // nomes já usados nos pedidos; null = ainda não buscados
+
+export async function carregarTransportadorasUsadas() {
+    if (usadas) return;
+    const { data, error } = await supabaseClient.from('historico').select('transportadora')
+        .not('transportadora', 'is', null).order('created_at', { ascending: false }).limit(1000);
+    if (error) {
+        console.error('Erro ao buscar transportadoras usadas:', error.message);
+        return;
+    }
+    // Pedido sem envio guarda a forma de saída nessa coluna: não é transportadora
+    const formas = FORMAS_ENTREGA.map(f => normNome(f.rotulo));
+    usadas = data.map(r => r.transportadora).filter(t => !formas.includes(normNome(t)));
+}
+
+// Sem repetir nomes que só mudam em maiúsculas, acento ou espaço (vale o primeiro)
+export function semRepetir(nomes) {
+    const vistos = new Set();
+    return nomes.map(n => String(n || '').trim()).filter(n => {
+        const k = normNome(n);
+        if (!k || vistos.has(k)) return false;
+        vistos.add(k);
+        return true;
+    });
+}
+
+// Lista salva em Configurações; sem ela, o padrão + as já usadas. A transportadora padrão sempre aparece.
+export const transportadoras = () => semRepetir(salvas.has('transportadoras')
+    ? [...config('transportadoras'), config('transportadora_padrao')]
+    : [...PADROES.transportadoras, config('transportadora_padrao'), ...(usadas || [])]);
+
+export const mesmaTransportadora = (a, b) => normNome(a) === normNome(b);
+
+// Inclui na lista de todos. Relê antes, para não apagar o que outra pessoa acabou de incluir.
+export async function adicionarTransportadora(nome) {
+    await Promise.all([carregarConfiguracoes(), carregarTransportadorasUsadas()]);
+    return salvarConfiguracao('transportadoras', semRepetir([...transportadoras(), nome]));
+}
+
 // --- Sites de rastreio ---
 const normNome = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 export const sitesRastreio = () => config('rastreio_links') || [];
@@ -102,7 +145,9 @@ export const sitesRastreio = () => config('rastreio_links') || [];
 export function siteRastreio(transportadora) {
     const t = normNome(transportadora);
     if (!t) return null;
-    return sitesRastreio().find(s => normNome(s.nome) && (t.includes(normNome(s.nome)) || normNome(s.nome).includes(t))) || null;
+    const achar = n => sitesRastreio().find(s => normNome(s.nome) && (n.includes(normNome(s.nome)) || normNome(s.nome).includes(n))) || null;
+    // Sedex e PAC são dos Correios, quando não têm site próprio cadastrado
+    return achar(t) || (/^(sedex|pac$)/.test(t) ? achar('correios') : null);
 }
 // Endereço para abrir: com {codigo} na URL, já vem com o código
 export const urlRastreio = (site, codigo) => site.url.includes('{codigo}') ? site.url.replace(/\{codigo\}/g, encodeURIComponent(codigo || '')) : site.url;

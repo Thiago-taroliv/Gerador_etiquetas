@@ -9,7 +9,7 @@ import { abrirImportarEstoque, fecharImportarEstoque, importarEstoqueAberto } fr
 
 // Depois de criar os rascunhos, o kanban mostra os novos cards
 window.abrirImportarEstoque = () => abrirImportarEstoque(() => { if (kanbanVisivel()) carregarViewKanban(); });
-import { onSenderChange, popularSelectRemetentes, onClientSelect, addItem, removeItem, collectData, clearItems, preencherFormulario, limparFormulario, ligarMascaraDoc, validarDoc, buscarCep, marcarFormularioSalvo, formularioAlterado } from './ui.js';
+import { onSenderChange, popularSelectRemetentes, onClientSelect, addItem, removeItem, collectData, clearItems, preencherFormulario, limparFormulario, ligarMascaraDoc, validarDoc, buscarCep, marcarFormularioSalvo, formularioAlterado, definirTransportadora, sincronizarAutomaticos, entregaSugerida } from './ui.js';
 import { confirmar, pedirCampos } from './dialogo.js';
 import { hojeInput, paraInput, deInput, problemaData } from './datas.js';
 import { iniciarPainel, carregarPainel, painelVisivel } from './painel.js';
@@ -1046,6 +1046,7 @@ async function preencherComEnvioImportado(grupo) {
     const cad = (window.__destinatariosSupabase || []).find(d => normNome(d.nome) === normNome(dados.dest_name));
     dados.dest_doc = cad?.cpf_cnpj || '';
     if (cad && !dados.dest_phone) dados.dest_phone = cad.contato || '';
+    dados.entrega = entregaSugerida(dados);
 
     carregarNoEditor(dados, { novo: true });
     const ref = grupo.os ? `OS/Ticket ${grupo.os}` : 'o envio';
@@ -1282,6 +1283,7 @@ window.selectItemSuggestion = function (element) {
 
     input.value = element.textContent.trim();
     suggestionsDiv.style.display = 'none';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
 };
 
 function escapeHtml(text) {
@@ -1306,6 +1308,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Remetentes padrão até o login carregar as configurações (auth.js popula de novo)
     popularSelectRemetentes();
     onSenderChange();
+    definirTransportadora('');
     toggleReferenceInput();
     addItem(); // Adicionar um item padrão
 
@@ -1315,6 +1318,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Barra do pedido (salvo / não salvo), passos e pendências acompanham o que é digitado.
     // Só os campos do formulário: os seletores da coluna Situação redesenham a coluna sozinhos.
     ['input', 'change'].forEach(ev => $('editor_campos')?.addEventListener(ev, () => {
+        sincronizarAutomaticos();
         atualizarPendencias();
         atualizarBarra();
         if (ev === 'change') renderPassos();
