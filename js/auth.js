@@ -6,11 +6,45 @@ import { carregarConfiguracoes, carregarTransportadorasUsadas, PADROES } from '.
 import { popularSelectRemetentes, onSenderChange, formularioAlterado, definirTransportadora, atualizarTransportadoras } from './ui.js';
 import { confirmar } from './dialogo.js';
 import { toast } from './toast.js';
+import { iniciarAcompanhamento } from './acompanhamento.js';
+
+let telaAberta = null; // perfil da tela já montada nesta página
+
+// Perfil de quem entrou (sql/perfis.sql): 'editor', 'visualizador', null (sem acesso) ou 'erro'.
+// Banco sem o sql/perfis.sql: todos são editores, como antes. O bloqueio de verdade é feito no banco.
+async function buscarPerfil() {
+    const { data, error } = await supabaseClient.rpc('meu_perfil');
+    if (!error) return data || null;
+    if (error.code === 'PGRST202') return 'editor';
+    console.error('Erro ao buscar o perfil:', error.message);
+    return 'erro';
+}
+
+function mostrarLogin(mensagem = '') {
+    $('auth_container').style.display = 'flex';
+    $('app_content').style.display = 'none';
+    $('acompanhamento').style.display = 'none';
+    if (mensagem) {
+        $('login_error').innerText = mensagem;
+        $('login_error').style.display = 'block';
+    }
+}
 
 export async function checkSession() {
     const { data: { session }, error } = await supabaseClient.auth.getSession();
     if (session) {
+        const perfil = await buscarPerfil();
+        if (perfil === 'erro') { mostrarLogin('Não foi possível verificar o seu acesso. Tente entrar de novo.'); return; }
+        if (!perfil) {
+            await supabaseClient.auth.signOut();
+            mostrarLogin('Seu usuário ainda não foi liberado. Fale com o responsável pelo sistema.');
+            return;
+        }
+        // Outra pessoa entrou sem fechar a página: recarrega, para não sobrar nada da tela anterior
+        if (telaAberta && (telaAberta !== perfil || perfil === 'visualizador')) { location.reload(); return; }
+        telaAberta = perfil;
         $('auth_container').style.display = 'none';
+        if (perfil === 'visualizador') { iniciarAcompanhamento(); return; }
         $('app_content').style.display = 'block';
         // Configurações antes do kanban (prazos de atraso) e do formulário (remetentes, transportadora)
         await carregarConfiguracoes();
@@ -24,8 +58,7 @@ export async function checkSession() {
         // Abre na aba principal (Pedidos), que carrega o kanban
         window.switchTab?.('tab-pedidos');
     } else {
-        $('auth_container').style.display = 'flex';
-        $('app_content').style.display = 'none';
+        mostrarLogin();
         popularSelectDestinatarios([]); 
     }
 }

@@ -32,6 +32,30 @@
         </div>
     </div>
 
+    <!-- ACOMPANHAMENTO: única tela do perfil "visualizador" (js/acompanhamento.js) -->
+    <div id="acompanhamento" style="display: none;">
+        <nav class="top-nav">
+            <div class="nav-brand">
+                <img src="./img/logo.png" alt="Ranor" class="nav-logo">
+            </div>
+            <div class="nav-links">
+                <button class="nav-btn" onclick="handleLogout()">Sair</button>
+            </div>
+        </nav>
+        <main class="container acomp">
+            <div class="acomp-cabecalho">
+                <h1>Acompanhamento de pedidos</h1>
+                <span id="acomp_atualizado" class="small" role="status"></span>
+            </div>
+            <div class="acomp-busca">
+                <input id="acomp_busca" type="text" aria-label="Buscar pedido" placeholder="Buscar por OS/ticket, destinatário, unidade ou rastreio...">
+                <button type="button" id="acomp_atualizar" class="btn-outline">Atualizar</button>
+            </div>
+            <div id="acomp_fases" class="acomp-fases"></div>
+            <div id="acomp_lista"><div class="empty-state">Carregando...</div></div>
+        </main>
+    </div>
+
     <!-- APP PRINCIPAL (Oculto até logar) -->
     <div id="app_content" style="display: none;">
 

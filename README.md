@@ -12,6 +12,7 @@ Menu: **Pedidos** (quadro) · **Painel** · **Histórico** · **Cadastros**. Com
 
 ## Funcionalidades
 
+- **Acompanhamento** (perfil visualizador): tela única, só leitura, com o estágio de cada pedido a partir de "A configurar" (linha do tempo com datas, transportadora, rastreio e itens), busca e filtro por estágio. Atualiza sozinha a cada minuto
 - **Kanban de pedidos** (aba principal): as colunas são as etapas da configuração dos equipamentos — Rascunho, A configurar, Em configuração, Pronto p/ envio, Despachado e Entregue. Os cards são arrastados entre as colunas; o primeiro e-mail ou impressão tira o pedido do Rascunho e o coloca em "A configurar"
 - **NF como selo no card**: 🧾 NF não pedida → NF pedida (ao enviar o e-mail) → NF emitida (um clique no selo, ou na Situação/Próximos passos do pedido). Anda em paralelo às colunas (dá para configurar enquanto espera a NF); o topo do quadro mostra quantos pedidos estão aguardando NF, e o despacho avisa se a NF não foi marcada como emitida ou se o pedido não está em "Pronto p/ envio"
 - **Importação da planilha de estoque**: o responsável do estoque sobe a planilha de saída e cada envio vira um rascunho no kanban, com aviso do que falta preencher à mão (CPF/CNPJ, endereço, volumes...). Os nomes do estoque viram itens do sistema pela tabela de-para (Cadastros → De-para Estoque); o chip fica na linha do rastreador na planilha de envio. Linhas do mesmo dia, destinatário e unidade viram um envio só, mesmo com várias OS (a prévia permite separar por OS ou juntar envios)
@@ -107,10 +108,12 @@ A importação da planilha de estoque usa a tabela `de_para_itens`: rode [`sql/e
 
 As receitas de kit ficam na tabela `kit_receitas` ([`sql/kit.sql`](sql/kit.sql)) e as configurações na tabela `configuracoes` ([`sql/configuracoes.sql`](sql/configuracoes.sql)). Sem essas tabelas o sistema funciona com os valores padrão, mas não salva as alterações.
 
+Os perfis de acesso vêm do [`sql/perfis.sql`](sql/perfis.sql): rode por último. Na primeira execução, todos os usuários existentes viram editores; quem for criado depois fica sem acesso até receber um perfil (o comando está no começo do arquivo).
+
 ## Segurança
 
 - Os dados sensíveis (documentos, endereços) são armazenados no Supabase com **Row Level Security (RLS)** ativado.
-- Apenas usuários autenticados têm permissão de leitura e escrita no banco.
+- Com o `sql/perfis.sql`, só o perfil **editor** lê e grava nas tabelas. O **visualizador** recebe apenas o estágio dos pedidos, por uma função do banco (sem CPF/CNPJ, endereço, telefone, frete, NF nem IMEI). Sem esse arquivo, todo usuário autenticado lê e grava.
 - A chave pública (`anon key`) presente no código é segura por design — ela não dá acesso aos dados sem autenticação válida.
 
 ## Motivação

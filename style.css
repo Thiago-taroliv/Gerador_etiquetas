@@ -2151,3 +2151,35 @@ button.passo-marca:hover { background: #e6e6ea; color: #444; transform: none; bo
 .lote-site-novo input { margin: 0; }
 .lote-site-novo input:first-child { max-width: 200px; }
 .lote-resumo { margin: 0; }
+
+/* ============ ACOMPANHAMENTO (perfil visualizador) ============ */
+#acompanhamento { background: var(--bg-light); min-height: 100vh; }
+#acompanhamento .top-nav { justify-content: space-between; }
+.acomp { max-width: 900px; }
+.acomp-cabecalho { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.acomp-busca { display: flex; gap: 8px; margin: 8px 0 12px; }
+.acomp-busca input { flex: 1; min-width: 0; margin: 0; }
+.acomp-busca button { margin: 0; }
+.acomp-fases { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.acomp-filtro { margin: 0; padding: 6px 12px; font-size: 12.5px; border-radius: 20px; background: #fff; color: #444; border: 1px solid var(--border-light); box-shadow: none; }
+.acomp-filtro:hover { background: #f5f5f5; color: #222; transform: none; box-shadow: none; }
+.acomp-filtro.ativo { background: var(--brand); border-color: var(--brand); color: #fff; }
+.acomp-pedido { padding: 16px 18px; margin-bottom: 12px; }
+.acomp-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.acomp-nome { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.acomp-fase { flex-shrink: 0; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 12px; background: #e8f0fd; color: #1a56b0; }
+.acomp-fase.fase-entregue { background: #dcf5e3; color: #17732f; }
+.acomp-fase.fase-cancelado { background: #eee; color: #555; }
+.acomp-pedido .visao-tempo li.atual .visao-tempo-rotulo { font-weight: 800; }
+.acomp-pedido .visao-tempo li.atual .visao-tempo-ponto { box-shadow: 0 0 0 4px #dcf5e3; }
+.acomp-pedido .visao-tempo { padding-top: 4px; }
+.acomp-envio { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: #444; }
+.acomp-codigo { margin: 0; padding: 3px 8px; font: 12.5px ui-monospace, Consolas, monospace; background: #f3f4f7; color: #222; border-radius: 4px; box-shadow: none; overflow-wrap: anywhere; }
+.acomp-codigo:hover { background: #e6e8ee; transform: none; box-shadow: none; }
+.acomp-pedido details { margin-top: 10px; font-size: 13px; }
+.acomp-pedido summary { cursor: pointer; color: #1a56b0; font-weight: 600; }
+.acomp-pedido ul { margin: 8px 0 0; padding-left: 18px; }
+@media (max-width: 700px) {
+    .acomp-pedido { padding: 14px 12px; }
+    .acomp-pedido .visao-tempo li { min-width: 0; font-size: 10.5px; padding: 0 2px 4px; }
+}

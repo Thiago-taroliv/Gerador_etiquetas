@@ -142,10 +142,11 @@ export async function adicionarTransportadora(nome) {
 const normNome = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 export const sitesRastreio = () => config('rastreio_links') || [];
 // Site da transportadora do pedido: o primeiro cujo nome aparece na transportadora (ou o contrário)
-export function siteRastreio(transportadora) {
+// sites: a tela de acompanhamento recebe os dela do banco (o perfil não lê as configurações)
+export function siteRastreio(transportadora, sites = sitesRastreio()) {
     const t = normNome(transportadora);
     if (!t) return null;
-    const achar = n => sitesRastreio().find(s => normNome(s.nome) && (n.includes(normNome(s.nome)) || normNome(s.nome).includes(n))) || null;
+    const achar = n => sites.find(s => normNome(s.nome) && (n.includes(normNome(s.nome)) || normNome(s.nome).includes(n))) || null;
     // Sedex e PAC são dos Correios, quando não têm site próprio cadastrado
     return achar(t) || (/^(sedex|pac$)/.test(t) ? achar('correios') : null);
 }
