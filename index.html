@@ -39,6 +39,8 @@
                 <img src="./img/logo.png" alt="Ranor" class="nav-logo">
             </div>
             <div class="nav-links">
+                <!-- Só para o administrador que abriu esta tela pelo botão "Tela dos usuários" -->
+                <button class="nav-btn" id="btn_voltar_sistema" onclick="verTelaUsuarios(false)" style="display: none;">Voltar ao sistema</button>
                 <button class="nav-btn" onclick="handleLogout()">Sair</button>
             </div>
         </nav>
@@ -73,6 +75,8 @@
                 <button class="nav-tab" data-tab="tab-dados" onclick="switchTab('tab-dados')">Cadastros</button>
             </div>
             <div class="nav-links">
+                <!-- Só para administradores (js/acessos.js) -->
+                <button class="nav-btn" id="btn_tela_usuarios" onclick="verTelaUsuarios(true)" style="display: none;" title="Abre a tela de acompanhamento que os usuários veem">Tela dos usuários</button>
                 <button class="nav-btn" onclick="handleLogout()">Sair</button>
             </div>
         </nav>

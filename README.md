@@ -111,7 +111,7 @@ As receitas de kit ficam na tabela `kit_receitas` ([`sql/kit.sql`](sql/kit.sql))
 
 Os perfis de acesso vêm do [`sql/perfis.sql`](sql/perfis.sql): rode depois dos outros. Na primeira execução, todos os usuários existentes viram editores; quem for criado depois fica sem acesso até receber um perfil (o comando está no começo do arquivo).
 
-A sub-aba **Cadastros > Acessos**, onde o administrador muda o nível de cada usuário (administrador, editor, visualizador ou sem acesso), vem do [`sql/acessos.sql`](sql/acessos.sql): rode depois do `perfis.sql` e defina o primeiro administrador com o comando do começo do arquivo. Sem ele, a sub-aba não aparece. O login (e-mail e senha) continua sendo criado no painel do Supabase.
+A sub-aba **Cadastros > Acessos**, onde o administrador muda o nível de cada usuário (administrador, editor, visualizador ou sem acesso), vem do [`sql/acessos.sql`](sql/acessos.sql): rode depois do `perfis.sql` e defina o primeiro administrador com o comando do começo do arquivo. O administrador também tem no topo o botão **Tela dos usuários**, que abre a tela de acompanhamento sem trocar de conta. Sem esse arquivo, a sub-aba e o botão não aparecem. O login (e-mail e senha) continua sendo criado no painel do Supabase.
 
 Os informes de uso e retorno vêm do [`sql/informes.sql`](sql/informes.sql): rode depois do `perfis.sql` e antes de publicar a versão nova. Sem ele, a tela de acompanhamento mostra só o estágio dos pedidos e a aba Retornos do Painel não abre. Os nomes de "Responsável Ranor" ficam em Cadastros > Configurações.
 

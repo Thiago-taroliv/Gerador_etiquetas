@@ -14,14 +14,15 @@ const NIVEIS = [
 let usuarios = [];
 let meuId = null;
 
-// Chamada a cada login: mostra a sub-aba só para administradores (sem o sql/acessos.sql, para ninguém)
+// Chamada a cada login: mostra a sub-aba e o botão "Tela dos usuários" só para administradores (sem o sql/acessos.sql, para ninguém)
 export async function prepararAcessos() {
     usuarios = [];
-    $('btn-sub-acessos').style.display = 'none';
+    const botoes = ['btn-sub-acessos', 'btn_tela_usuarios'];
+    botoes.forEach(id => { $(id).style.display = 'none'; });
     $('acessos_lista').innerHTML = '';
     const { data, error } = await supabaseClient.rpc('sou_admin');
     if (error && error.code !== 'PGRST202') console.error('Erro ao verificar o administrador:', error.message);
-    $('btn-sub-acessos').style.display = data === true ? '' : 'none';
+    if (data === true) botoes.forEach(id => { $(id).style.display = ''; });
 }
 
 export async function renderAcessos() {

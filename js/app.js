@@ -31,11 +31,23 @@ import { config } from './configuracoes.js';
 import { semEnvio, entregaDe, rotuloEntrega } from './entrega.js';
 import { renderConfiguracoes } from './configuracoesTela.js';
 import { renderAcessos } from './acessos.js';
+import { iniciarAcompanhamento } from './acompanhamento.js';
 import { abrirLinhasVeiculos } from './veiculosModal.js';
 
 // Anexa todas as funções engatilhadas pelo HTML ao escopo Global (window)
 window.handleLogin = handleLogin;
 window.handleLogout = handleLogout;
+
+// Administrador: alterna entre o sistema e a tela dos usuários, sem trocar de conta. É a tela de verdade:
+// informe feito nela é gravado, no nome do administrador. O pedido aberto no sistema continua como estava.
+window.verTelaUsuarios = function (abrir) {
+    $('app_content').style.display = abrir ? 'none' : 'block';
+    $('btn_voltar_sistema').style.display = abrir ? '' : 'none';
+    window.scrollTo(0, 0);
+    if (abrir) { iniciarAcompanhamento(); return; }
+    $('acompanhamento').style.display = 'none';
+    if (painelVisivel()) carregarPainel(true); // um informe novo muda os retornos
+};
 window.loadJsonFile = loadJsonFile;
 window.exportToJSON = exportToJSON;
 window.salvarDestinatarioAtual = salvarDestinatarioAtual;

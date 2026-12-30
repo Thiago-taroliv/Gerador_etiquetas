@@ -238,6 +238,11 @@ async function aoClicar(e) {
     }
 }
 
+// O administrador pode ter voltado para o sistema: a tela escondida não precisa consultar o banco
+function atualizarSeVisivel() {
+    if (!document.hidden && $('acompanhamento').style.display !== 'none') atualizarAcompanhamento();
+}
+
 export function iniciarAcompanhamento() {
     const tela = $('acompanhamento');
     tela.style.display = 'block';
@@ -251,8 +256,8 @@ export function iniciarAcompanhamento() {
         $('acomp_busca').addEventListener('input', aoDigitar);
         $('acomp_atualizar').addEventListener('click', atualizarAcompanhamento);
         // Sem leitura das tabelas não há tempo real: atualiza a cada minuto com a aba à vista, e ao voltar para ela
-        relogio = setInterval(() => { if (!document.hidden) atualizarAcompanhamento(); }, ATUALIZAR_MS);
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizarAcompanhamento(); });
+        relogio = setInterval(atualizarSeVisivel, ATUALIZAR_MS);
+        document.addEventListener('visibilitychange', atualizarSeVisivel);
     }
     return atualizarAcompanhamento();
 }
