@@ -30,6 +30,7 @@ import { abrirPreviewPlanilha, fecharPreviewPlanilha, alternarGrupoPlanilha, adi
 import { config } from './configuracoes.js';
 import { semEnvio, entregaDe, rotuloEntrega } from './entrega.js';
 import { renderConfiguracoes } from './configuracoesTela.js';
+import { renderAcessos } from './acessos.js';
 import { abrirLinhasVeiculos } from './veiculosModal.js';
 
 // Anexa todas as funções engatilhadas pelo HTML ao escopo Global (window)
@@ -1367,7 +1368,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 window.switchSubTab = function(subTabName) {
     // 1. Esconder TODAS as sub-abas conhecidas
-    const idsToHide = ['sub-destinatarios', 'sub-itens', 'sub-depara', 'sub-config'];
+    const idsToHide = ['sub-destinatarios', 'sub-itens', 'sub-depara', 'sub-config', 'sub-acessos'];
     idsToHide.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.style.display = 'none';
@@ -1398,6 +1399,8 @@ window.switchSubTab = function(subTabName) {
         renderDeParaCRUD();
     } else if (subTabName === 'sub-config') {
         renderConfiguracoes();
+    } else if (subTabName === 'sub-acessos') {
+        renderAcessos();
     }
 };
 

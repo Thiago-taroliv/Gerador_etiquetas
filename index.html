@@ -378,6 +378,7 @@
                     <button class="sub-tab" id="btn-sub-itens" onclick="switchSubTab('sub-itens')">Itens / Produtos</button>
                     <button class="sub-tab" id="btn-sub-depara" onclick="switchSubTab('sub-depara')">De-para Estoque</button>
                     <button class="sub-tab" id="btn-sub-config" onclick="switchSubTab('sub-config')">Configurações</button>
+                    <button class="sub-tab" id="btn-sub-acessos" onclick="switchSubTab('sub-acessos')" style="display: none;">Acessos</button>
                 </div>
 
             <!-- ABA 2: GERENCIAR DESTINATÁRIOS -->
@@ -516,6 +517,23 @@
                         <div class="small">Dados que mudam com o tempo. Sem alteração salva, vale o padrão do sistema
                             ("Restaurar padrão" volta a ele). Valem para todos os usuários.</div>
                         <div id="config_conteudo"></div>
+                    </div>
+                </div>
+
+                <!-- SUB-ABA: ACESSOS, só para administradores (conteúdo em js/acessos.js) -->
+                <div id="sub-acessos" style="display: none;">
+                    <div class="card">
+                        <div class="kanban-topo">
+                            <div>
+                                <strong>Acessos</strong>
+                                <div class="small">Administrador: usa tudo e gerencia os acessos. Editor: usa tudo. Visualizador: só acompanha o estágio dos pedidos.
+                                    Logins novos são criados no Supabase e aparecem aqui como "Sem acesso".</div>
+                            </div>
+                            <div class="kanban-acoes">
+                                <button class="btn-outline" onclick="renderAcessos()">🔄 Atualizar</button>
+                            </div>
+                        </div>
+                        <div id="acessos_lista" class="table-wrap"></div>
                     </div>
                 </div>
             </div> <!-- Fim de tab-dados -->

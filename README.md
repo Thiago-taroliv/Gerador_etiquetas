@@ -108,7 +108,9 @@ A importação da planilha de estoque usa a tabela `de_para_itens`: rode [`sql/e
 
 As receitas de kit ficam na tabela `kit_receitas` ([`sql/kit.sql`](sql/kit.sql)) e as configurações na tabela `configuracoes` ([`sql/configuracoes.sql`](sql/configuracoes.sql)). Sem essas tabelas o sistema funciona com os valores padrão, mas não salva as alterações.
 
-Os perfis de acesso vêm do [`sql/perfis.sql`](sql/perfis.sql): rode por último. Na primeira execução, todos os usuários existentes viram editores; quem for criado depois fica sem acesso até receber um perfil (o comando está no começo do arquivo).
+Os perfis de acesso vêm do [`sql/perfis.sql`](sql/perfis.sql): rode depois dos outros. Na primeira execução, todos os usuários existentes viram editores; quem for criado depois fica sem acesso até receber um perfil (o comando está no começo do arquivo).
+
+A sub-aba **Cadastros > Acessos**, onde o administrador muda o nível de cada usuário (administrador, editor, visualizador ou sem acesso), vem do [`sql/acessos.sql`](sql/acessos.sql): rode depois do `perfis.sql` e defina o primeiro administrador com o comando do começo do arquivo. Sem ele, a sub-aba não aparece. O login (e-mail e senha) continua sendo criado no painel do Supabase.
 
 ## Segurança
 

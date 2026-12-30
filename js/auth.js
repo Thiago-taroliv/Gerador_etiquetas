@@ -7,6 +7,7 @@ import { popularSelectRemetentes, onSenderChange, formularioAlterado, definirTra
 import { confirmar } from './dialogo.js';
 import { toast } from './toast.js';
 import { iniciarAcompanhamento } from './acompanhamento.js';
+import { prepararAcessos } from './acessos.js';
 
 let telaAberta = null; // perfil da tela já montada nesta página
 
@@ -20,6 +21,17 @@ async function buscarPerfil() {
     return 'erro';
 }
 
+// Falha passageira (internet, servidor) não pode derrubar quem já está logado: tenta mais vezes antes de desistir
+async function tentar(acao, falhou) {
+    let r = await acao();
+    for (const espera of [1000, 3000]) {
+        if (!falhou(r)) break;
+        await new Promise(ok => setTimeout(ok, espera));
+        r = await acao();
+    }
+    return r;
+}
+
 function mostrarLogin(mensagem = '') {
     $('auth_container').style.display = 'flex';
     $('app_content').style.display = 'none';
@@ -31,12 +43,12 @@ function mostrarLogin(mensagem = '') {
 }
 
 export async function checkSession() {
-    const { data: { session }, error } = await supabaseClient.auth.getSession();
+    const { data: { session }, error } = await tentar(() => supabaseClient.auth.getSession(), r => r.error);
     if (session) {
-        const perfil = await buscarPerfil();
-        if (perfil === 'erro') { mostrarLogin('Não foi possível verificar o seu acesso. Tente entrar de novo.'); return; }
+        const perfil = await tentar(buscarPerfil, p => p === 'erro');
+        if (perfil === 'erro') { mostrarLogin('Não foi possível verificar o seu acesso. Confira a internet e recarregue a página.'); return; }
         if (!perfil) {
-            await supabaseClient.auth.signOut();
+            await supabaseClient.auth.signOut({ scope: 'local' });
             mostrarLogin('Seu usuário ainda não foi liberado. Fale com o responsável pelo sistema.');
             return;
         }
@@ -46,6 +58,7 @@ export async function checkSession() {
         $('auth_container').style.display = 'none';
         if (perfil === 'visualizador') { iniciarAcompanhamento(); return; }
         $('app_content').style.display = 'block';
+        prepararAcessos();
         // Configurações antes do kanban (prazos de atraso) e do formulário (remetentes, transportadora)
         await carregarConfiguracoes();
         popularSelectRemetentes();
@@ -58,7 +71,7 @@ export async function checkSession() {
         // Abre na aba principal (Pedidos), que carrega o kanban
         window.switchTab?.('tab-pedidos');
     } else {
-        mostrarLogin();
+        mostrarLogin(error ? 'Não foi possível conectar. Confira a internet e recarregue a página.' : '');
         popularSelectDestinatarios([]); 
     }
 }
@@ -106,7 +119,8 @@ export async function handleLogout() {
         if (!sair) return;
     }
     desligarTempoReal();
-    const { error } = await supabaseClient.auth.signOut();
+    // 'local': sai só neste navegador. O padrão ('global') derruba o mesmo usuário em todos os aparelhos
+    const { error } = await supabaseClient.auth.signOut({ scope: 'local' });
     if(error) toast('Erro ao sair: ' + error.message, 'error');
     else checkSession();
 }
