@@ -117,10 +117,17 @@ const CARTOES = {
     },
     retornos_desde: {
         titulo: 'Retornos (beta): início da contagem',
-        ajuda: 'Só contam como retorno esperado os envios despachados a partir deste dia. Mudar a data recomeça a contagem (os recebidos já marcados continuam gravados).',
+        ajuda: 'Só entram no controle de uso e retorno os pedidos que saíram a partir deste dia. Mudar a data muda quais pedidos aparecem; os informes já feitos continuam gravados.',
         campos: v => `<input type="date" value="${escapeHtml(v)}" oninput="cfgValor('retornos_desde', this.value)" style="max-width:200px">`,
         limpar: v => String(v || '').trim(),
         validar: v => /^\d{4}-\d{2}-\d{2}$/.test(v) ? null : 'Informe a data.'
+    },
+    responsaveis_acompanhamento: {
+        titulo: 'Responsáveis Ranor pelo acompanhamento',
+        ajuda: 'Opções de "Responsável Ranor" no informe de uso e retorno. Um nome por linha. Com a lista vazia, o nome é digitado.',
+        campos: v => `<textarea rows="${Math.max(3, v.length)}" oninput="cfgValor('responsaveis_acompanhamento', this.value.split(/\\n/))">${escapeHtml(v.join('\n'))}</textarea>`,
+        limpar: v => semRepetir(v),
+        validar: () => null
     },
     rastreio_links: {
         titulo: 'Sites de rastreio',

@@ -7,7 +7,7 @@ import { toast } from './toast.js';
 const NIVEIS = [
     { chave: 'admin',        rotulo: 'Administrador', explica: 'usa o sistema inteiro e gerencia os acessos' },
     { chave: 'editor',       rotulo: 'Editor',        explica: 'usa o sistema inteiro' },
-    { chave: 'visualizador', rotulo: 'Visualizador',  explica: 'só acompanha o estágio dos pedidos' },
+    { chave: 'visualizador', rotulo: 'Visualizador',  explica: 'acompanha os pedidos e informa uso e retorno' },
     { chave: '',             rotulo: 'Sem acesso',    explica: 'não consegue usar o sistema' }
 ];
 

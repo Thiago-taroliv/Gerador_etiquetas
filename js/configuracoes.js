@@ -36,8 +36,10 @@ export const PADROES = {
     // Planilha de importação de veículos: Chip_Telefone fixo e o nome do cliente na plataforma por unidade
     veiculos_telefone: '1111111111111',
     plataforma_clientes: [],
-    // Retornos (beta): só contam os envios despachados a partir deste dia ('AAAA-MM-DD'). Mudar recomeça a contagem.
+    // Informes e retornos: só contam os pedidos que saíram a partir deste dia ('AAAA-MM-DD'). O sql/informes.sql tem o mesmo padrão.
     retornos_desde: '2026-11-24',
+    // Opções de "Responsável Ranor" no informe de uso e retorno. Lista vazia: o nome é digitado.
+    responsaveis_acompanhamento: [],
     // Sites de rastreio por transportadora (o nome é comparado com a transportadora do pedido).
     // Na URL, {codigo} é trocado pelo código de rastreio; sem ele, o site abre e o código vai para a área de transferência.
     rastreio_links: [

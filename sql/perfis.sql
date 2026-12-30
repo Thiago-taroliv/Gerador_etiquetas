@@ -121,7 +121,7 @@ grant execute on function public.acompanhamento_pedidos(text) to authenticated;
 -- 5) Conferência (aparece no resultado): todas as tabelas e views do esquema public.
 -- "ATENÇÃO" = este arquivo não protege; confira se um visualizador poderia ler algo por ali.
 select c.relname as tabela,
-       case when c.relname = 'perfis' then 'ok (ninguém acessa pelo programa)'
+       case when c.relname in ('perfis', 'informes', 'informe_itens', 'informe_alteracoes') then 'ok (ninguém acessa pelo programa)'
             when exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname = 'so_editores') then 'ok (só editores)'
             else 'ATENÇÃO' end as situacao
 from pg_class c

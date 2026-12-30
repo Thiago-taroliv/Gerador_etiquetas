@@ -548,52 +548,7 @@ export async function carregarEntreguesNaoConfirmados() {
 
 // --- RETORNOS DE MATERIAL (beta) ---
 
-// Envios despachados desde a data com tipo que gera retorno (ex. MAN, COR, FOR), com os itens
-export async function carregarEnviosComRetorno(tipos, desde) {
-    const todos = [];
-    for (let de = 0; ; de += 1000) {
-        let q = supabaseClient.from('historico')
-            .select('id, destinatario, unidade, referencia, transportadora, fase, despachado_em, tipo:dados_completos->>planilha_tipo, itens:dados_completos->items, client_mode:dados_completos->>client_mode, unit_name:dados_completos->>unit_name')
-            .in('fase', ['despachado', 'entregue'])
-            .in('dados_completos->>planilha_tipo', tipos);
-        if (desde) q = q.gte('despachado_em', desde);
-        const { data, error } = await q.order('despachado_em', { ascending: true }).range(de, de + 999);
-        if (error) {
-            console.error('Erro ao buscar envios com retorno:', error.message);
-            return null;
-        }
-        todos.push(...data);
-        if (data.length < 1000) return todos;
-    }
-}
-
-// Unidades já recebidas de volta. null: a tabela não existe (sql/datas_retornos.sql não foi rodado).
-export async function carregarRetornos() {
-    const todos = [];
-    for (let de = 0; ; de += 1000) {
-        const { data, error } = await supabaseClient.from('retornos').select('*').range(de, de + 999);
-        if (error) {
-            console.warn('Retornos:', error.message);
-            return null;
-        }
-        todos.push(...data);
-        if (data.length < 1000) return todos;
-    }
-}
-
-export async function registrarRetorno({ historico_id, chave, recebido_em, obs }) {
-    const { data: sessao } = await supabaseClient.auth.getSession();
-    const { data, error } = await supabaseClient.from('retornos')
-        .upsert([{ historico_id: String(historico_id), chave, recebido_em, obs: obs || null, registrado_por: sessao?.session?.user?.email || null }],
-            { onConflict: 'historico_id,chave' })
-        .select();
-    if (error) {
-        console.error('Erro ao registrar retorno:', error.message);
-        return null;
-    }
-    return data[0];
-}
-
+// Recebidos marcados na primeira versão (tabela retornos); os novos passam pelo sql/informes.sql
 export async function desfazerRetorno(id) {
     const { error } = await supabaseClient.from('retornos').delete().eq('id', id);
     if (error) {

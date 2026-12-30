@@ -1,183 +1,150 @@
-// Retornos de material (BETA): o que deveria voltar para a Ranor no lugar do que foi enviado.
-// Regra do beta: cada equipamento (rastreador, kit ou teclado) enviado num pedido de tipo MAN, COR ou FOR
-// conta como uma unidade esperada de volta, do técnico (destinatário) / da unidade do envio.
-// O que já voltou fica na tabela retornos (sql/datas_retornos.sql); o resto é calculado a partir dos envios.
-// Próximos passos possíveis: dar baixa sozinho pela planilha de estoque (linhas com destinatário RANOR, pelo IMEI)
-// e escolher em Configurações quais tipos geram retorno.
-import { escapeHtml } from './config.js';
-import { carregarEnviosComRetorno, carregarRetornos, registrarRetorno, desfazerRetorno } from './db.js';
-import { papelDoItem, unidadeDoItem } from './planilha.js';
+// Painel > Retornos (BETA): o que os informes dizem que vai voltar, o que falta informar, o que está com o técnico
+// e o que precisa ser resolvido. A Ranor dá baixa aqui quando o material chega. Dados e regras: sql/informes.sql.
+import { supabaseClient, escapeHtml } from './config.js';
+import { desfazerRetorno } from './db.js';
+import { abrirInforme, nomePeca, textoResposta, textoBaixa, textoErro } from './informe.js';
 import { pedirCampos, confirmar } from './dialogo.js';
-import { hojeInput, deInput, problemaData } from './datas.js';
+import { hojeInput, deInput, problemaData, dataBR } from './datas.js';
 import { abrirVisualizacaoEnvio } from './envioView.js';
 import { toast } from './toast.js';
 import { config } from './configuracoes.js';
 
-export const TIPOS_COM_RETORNO = ['MAN', 'COR', 'FOR'];
-const ROTULO_TIPO = { MAN: 'Manutenção', COR: 'Correção', FOR: 'Fornecedor' };
 const DIA = 864e5;
+const GRUPOS = {
+    voltar: { rotulo: 'Vão voltar', explica: 'Informados como devolução ou removidos, ainda não chegaram' },
+    informar: { rotulo: 'Falta informar', explica: 'Pedidos entregues sem resposta sobre o uso' },
+    tecnico: { rotulo: 'Com o técnico', explica: 'Não usados que ficaram com ele' },
+    resolver: { rotulo: 'Para resolver', explica: 'Perdido, com o cliente ou outra situação' },
+    concluido: { rotulo: 'Concluídos', explica: 'Recebidos na Ranor ou resolvidos' }
+};
 
-let cache = null;      // { envios, retornos (null = sem tabela), desde }
-let estado = { agrupar: 'tecnico', mostrar: 'pendentes', tipo: '', busca: '', meses: '', abertos: new Set() };
-
-// Início da contagem (Configurações: retornos_desde). Envios despachados antes dele não entram.
-function inicioContagem() {
-    const [a, m, d] = String(config('retornos_desde') || '').split('-').map(Number);
-    return a && m && d ? new Date(a, m - 1, d) : null;
-}
-const textoInicio = () => inicioContagem()?.toLocaleDateString('pt-BR') || '';
+let pedidos = null;
 let alvo = null;       // elemento onde a visão é desenhada
+const estado = { grupo: 'voltar', agrupar: 'tecnico', tipo: '', busca: '', abertos: new Set() };
 
-// Unidades esperadas de volta de um envio: uma por IMEI (ou por quantidade, sem IMEI)
-export function unidadesEsperadas(envio) {
-    const dados = { client_mode: envio.client_mode, unit_name: envio.unit_name || envio.unidade, dest_name: envio.destinatario };
-    const lista = [];
-    (envio.itens || []).forEach((it, i) => {
-        if (!['rastreador', 'kit', 'teclado'].includes(papelDoItem(it))) return;
-        const desc = String(it.desc || '').trim();
-        const unidade = unidadeDoItem(dados, it) || envio.unidade || '';
-        const imeis = (it.imeis || []).filter(im => im.imei || im.rastreador || im.teclado);
-        if (imeis.length) {
-            imeis.forEach(im => {
-                const numero = im.tipo === 'kit' ? (im.rastreador || im.teclado) : im.imei;
-                lista.push({ chave: numero, numero, desc, unidade });
-            });
-        } else {
-            const qtd = Math.max(1, parseInt(it.qty, 10) || 1);
-            for (let n = 1; n <= qtd; n++) lista.push({ chave: `item${i}-${n}`, numero: '', desc, unidade });
-        }
-    });
-    return lista;
-}
-
-async function carregar(recarregar) {
-    const periodo = estado.meses ? new Date(Date.now() - Number(estado.meses) * 30 * DIA) : null;
-    const inicio = inicioContagem();
-    const maisRecente = [periodo, inicio].filter(Boolean).sort((a, b) => b - a)[0];
-    const desde = maisRecente ? maisRecente.toISOString() : '';
-    if (cache && !recarregar && cache.desde === desde) return true;
-    const [envios, retornos] = await Promise.all([carregarEnviosComRetorno(TIPOS_COM_RETORNO, desde), carregarRetornos()]);
-    if (!envios) return false;
-    cache = { envios, retornos, desde };
-    return true;
-}
-
-// Todas as unidades esperadas, com o retorno registrado (se houver)
-function unidades() {
-    const recebidos = new Map((cache.retornos || []).map(r => [`${r.historico_id}|${r.chave}`, r]));
+// Uma linha por resposta (ou por peça sem resposta), já com o grupo a que pertence
+function linhas() {
     const agora = Date.now();
-    return cache.envios.flatMap(e => unidadesEsperadas(e).map(u => ({
-        ...u,
-        envio: e,
-        tecnico: (e.destinatario || '').trim() || 'Sem destinatário',
-        unidade: (u.unidade || '').trim() || 'Sem unidade',
-        dias: e.despachado_em ? Math.floor((agora - new Date(e.despachado_em)) / DIA) : null,
-        retorno: recebidos.get(`${e.id}|${u.chave}`) || null
-    })));
+    return pedidos.flatMap(p => {
+        const peca = chave => p.pecas.find(x => x.chave === chave);
+        const base = { pedido: p, tecnico: (p.destinatario || '').trim() || 'Sem destinatário' };
+        const respostas = p.informes.flatMap(f => f.itens.map(i => {
+            const falta = i.qtd - i.baixa_qtd;
+            const grupo = i.situacao === 'ficou' ? 'tecnico'
+                : i.situacao === 'outra' ? (falta ? 'resolver' : 'concluido')
+                : ['trocado', 'devolver', 'removida'].includes(i.situacao) ? (falta ? 'voltar' : 'concluido') : null;
+            const pc = peca(i.chave) || { descricao: 'Item', tipo: 'quantidade' };
+            return {
+                ...base, grupo, item: i, informe: f, peca: pc, qtd: falta || i.qtd, tecnico: f.tecnico, unidade: f.unidade, em: f.data_atendimento,
+                // O que se espera receber: o removido, não o que foi enviado
+                imei: i.situacao === 'trocado' ? i.imei_removido : pc.imei
+            };
+        }));
+        const semResposta = p.fase !== 'entregue' ? [] : p.pecas.filter(x => x.falta).map(x => (
+            { ...base, grupo: 'informar', peca: x, qtd: x.falta, unidade: x.unidade || p.unidade, em: p.entregue_em, imei: x.imei }));
+        const antigos = p.pecas.filter(x => x.recebido_antes).map(x => (
+            { ...base, grupo: 'concluido', antigo: x.recebido_antes, peca: x, qtd: 1, unidade: x.unidade || p.unidade, em: x.recebido_antes.em, imei: x.imei }));
+        return [...respostas, ...semResposta, ...antigos];
+    }).filter(l => l.grupo).map(l => ({
+        ...l, unidade: (l.unidade || '').trim() || 'Sem unidade', dias: l.em ? Math.max(0, Math.floor((agora - new Date(l.em)) / DIA)) : 0
+    }));
 }
 
 export async function renderRetornos(el, recarregar = false) {
     alvo = el;
-    if (!cache || recarregar) el.innerHTML = '<div class="empty-state">Carregando os retornos...</div>';
-    if (!(await carregar(recarregar))) {
-        el.innerHTML = '<div class="empty-state">Erro ao carregar os retornos. Tente atualizar.</div>';
-        return;
+    if (!pedidos || recarregar) {
+        if (!pedidos) el.innerHTML = '<div class="empty-state">Carregando os retornos...</div>';
+        const { data, error } = await supabaseClient.rpc('controle_retornos');
+        if (error) {
+            pedidos = null;
+            el.innerHTML = `<div class="empty-state">${escapeHtml(textoErro(error, 'Erro ao carregar os retornos. Tente atualizar.'))}</div>`;
+            return;
+        }
+        pedidos = data;
     }
     desenhar();
 }
 
 function desenhar() {
-    const todas = unidades();
     const termo = estado.busca.trim().toLowerCase();
-    const filtradas = todas.filter(u =>
-        (!estado.tipo || u.envio.tipo === estado.tipo)
-        && (estado.mostrar === 'todos' || (estado.mostrar === 'recebidos') === !!u.retorno)
-        && (!termo || [u.tecnico, u.unidade, u.numero, u.desc, u.envio.referencia].join(' ').toLowerCase().includes(termo)));
+    const todas = linhas().filter(l => (!estado.tipo || l.pedido.tipo === estado.tipo)
+        && (!termo || [l.tecnico, l.unidade, l.imei, l.peca.imei, l.peca.descricao, l.pedido.referencia, l.informe?.referencia, l.informe?.responsavel]
+            .join(' ').toLowerCase().includes(termo)));
+    const soma = lista => lista.reduce((s, l) => s + l.qtd, 0);
+    const visiveis = todas.filter(l => l.grupo === estado.grupo);
 
-    const pendentes = todas.filter(u => !u.retorno);
-    const semTabela = cache.retornos === null;
-
-    // Grupos: técnico ou unidade
-    const chaveGrupo = u => estado.agrupar === 'tecnico' ? u.tecnico : u.unidade;
     const grupos = new Map();
-    filtradas.forEach(u => {
-        const k = chaveGrupo(u);
+    visiveis.forEach(l => {
+        const k = l[estado.agrupar];
         if (!grupos.has(k)) grupos.set(k, []);
-        grupos.get(k).push(u);
+        grupos.get(k).push(l);
     });
-    const ordenados = [...grupos.entries()].map(([k, l]) => ({
-        nome: k, lista: l.sort((a, b) => (b.dias ?? 0) - (a.dias ?? 0)),
-        pend: l.filter(u => !u.retorno).length,
-        maisAntigo: Math.max(...l.filter(u => !u.retorno).map(u => u.dias ?? 0), 0)
-    })).sort((a, b) => b.pend - a.pend || b.maisAntigo - a.maisAntigo || a.nome.localeCompare(b.nome, 'pt-BR'));
+    const ordenados = [...grupos].map(([nome, lista]) => ({
+        nome, lista: lista.sort((a, b) => b.dias - a.dias), n: soma(lista), maisAntigo: Math.max(...lista.map(l => l.dias))
+    })).sort((a, b) => b.maisAntigo - a.maisAntigo || a.nome.localeCompare(b.nome, 'pt-BR'));
 
-    const porTipo = TIPOS_COM_RETORNO.map(tp => ({ tp, n: pendentes.filter(u => u.envio.tipo === tp).length }));
-    const antigos = pendentes.filter(u => (u.dias ?? 0) >= 30).length;
-
-    const opcao = (campo, v, rotulo) => `<option value="${v}"${estado[campo] === v ? ' selected' : ''}>${rotulo}</option>`;
+    const opcao = (campo, v, rotulo) => `<option value="${escapeHtml(v)}"${estado[campo] === v ? ' selected' : ''}>${escapeHtml(rotulo)}</option>`;
+    const tipos = [...new Set(pedidos.map(p => p.tipo).filter(Boolean))].sort();
 
     alvo.innerHTML = `
-        <div class="painel-alerta beta">
-            <b>Beta.</b> Cada equipamento (rastreador, kit ou teclado) enviado em ${TIPOS_COM_RETORNO.map(tp => `${tp} (${ROTULO_TIPO[tp]})`).join(', ')}
-            conta como uma unidade que deve voltar${textoInicio() ? `, contando os envios despachados a partir de <b>${textoInicio()}</b>` : ''}. Marque "Recebido" quando ela chegar. É uma estimativa: confira antes de cobrar alguém.
-            ${semTabela ? '<br>⚠ Para marcar recebidos, rode o <code>sql/datas_retornos.sql</code> no SQL Editor do Supabase.' : ''}
+        <div class="painel-alerta beta"><b>Beta.</b> Vem dos informes de quem acompanha o técnico, para os pedidos que saíram a partir de
+            <b>${dataBR(config('retornos_desde'))}</b>. Quando o material chegar, marque "Recebido".</div>
+        <div class="painel-tiles retornos-tiles" role="group" aria-label="O que mostrar">
+            ${Object.entries(GRUPOS).map(([k, g]) => `<div class="painel-tile clicavel${estado.grupo === k ? ' ativo' : ''}" role="button" tabindex="0" aria-pressed="${estado.grupo === k}"
+                onclick="retornosFiltro('grupo', '${k}')" onkeydown="if (event.key === 'Enter') this.click()">
+                <div class="painel-tile-rotulo">${g.rotulo}</div>
+                <div class="painel-tile-valor">${soma(todas.filter(l => l.grupo === k))}</div>
+                <div class="painel-explica">${g.explica}</div></div>`).join('')}
         </div>
-
-        <div class="painel-tiles retornos-tiles">
-            <div class="painel-tile hero"><div class="painel-tile-rotulo">Aguardando retorno</div>
-                <div class="painel-tile-valor">${pendentes.length}</div>
-                <div class="painel-explica">Unidades enviadas que ainda não voltaram (envios ${estado.meses ? `dos últimos ${estado.meses} meses` : textoInicio() ? `despachados desde ${textoInicio()}` : 'de qualquer data'}).</div></div>
-            ${porTipo.map(x => `<div class="painel-tile"><div class="painel-tile-rotulo">${x.tp} · ${ROTULO_TIPO[x.tp]}</div>
-                <div class="painel-tile-valor">${x.n}</div><div class="painel-explica">pendentes</div></div>`).join('')}
-            <div class="painel-tile"><div class="painel-tile-rotulo">Há 30 dias ou mais</div>
-                <div class="painel-tile-valor">${antigos}</div><div class="painel-explica">pendentes despachados há 30+ dias</div></div>
-        </div>
-
         <div class="painel-filtros">
             <select class="kanban-filtro" onchange="retornosFiltro('agrupar', this.value)" title="Agrupar">
                 ${opcao('agrupar', 'tecnico', 'Por técnico')}${opcao('agrupar', 'unidade', 'Por unidade')}
             </select>
-            <select class="kanban-filtro" onchange="retornosFiltro('mostrar', this.value)" title="Mostrar">
-                ${opcao('mostrar', 'pendentes', 'Só pendentes')}${opcao('mostrar', 'recebidos', 'Só recebidos')}${opcao('mostrar', 'todos', 'Pendentes e recebidos')}
-            </select>
             <select class="kanban-filtro" onchange="retornosFiltro('tipo', this.value)" title="Tipo">
-                ${opcao('tipo', '', 'Todos os tipos')}${TIPOS_COM_RETORNO.map(tp => opcao('tipo', tp, `${tp} · ${ROTULO_TIPO[tp]}`)).join('')}
+                ${opcao('tipo', '', 'Todos os tipos')}${tipos.map(t => opcao('tipo', t, t)).join('')}
             </select>
-            <select class="kanban-filtro" onchange="retornosFiltro('meses', this.value, true)" title="Envios despachados nos últimos">
-                ${opcao('meses', '3', 'Últimos 3 meses')}${opcao('meses', '6', 'Últimos 6 meses')}${opcao('meses', '12', 'Últimos 12 meses')}${opcao('meses', '', textoInicio() ? `Desde ${textoInicio()}` : 'Qualquer data')}
-            </select>
-            <input type="text" class="retornos-busca" placeholder="Buscar técnico, unidade, IMEI, OS..." value="${escapeHtml(estado.busca)}"
+            <input type="text" class="retornos-busca" placeholder="Buscar técnico, unidade, IMEI, OS, responsável..." value="${escapeHtml(estado.busca)}"
                 oninput="retornosBusca(this)">
         </div>
-
-        ${ordenados.length ? `<div class="retornos-grupos">${ordenados.map(g => grupoHtml(g, semTabela)).join('')}</div>`
-            : '<div class="empty-state">Nada para mostrar com estes filtros.</div>'}`;
+        ${ordenados.length ? `<div class="retornos-grupos">${ordenados.map(grupoHtml).join('')}</div>`
+            : '<div class="empty-state">Nada para mostrar aqui.</div>'}`;
 }
 
-function grupoHtml(g, semTabela) {
-    const aberto = estado.abertos.has(g.nome);
-    return `<details class="retornos-grupo"${aberto ? ' open' : ''} data-grupo="${escapeHtml(g.nome)}" ontoggle="retornosAbrir(this)">
+function grupoHtml(g) {
+    return `<details class="retornos-grupo"${estado.abertos.has(g.nome) ? ' open' : ''} data-grupo="${escapeHtml(g.nome)}" ontoggle="retornosAbrir(this)">
         <summary>
             <span class="retornos-nome">${escapeHtml(g.nome)}</span>
-            <span class="retornos-resumo">${g.pend ? `<b>${g.pend}</b> pendente(s)${g.maisAntigo ? ` · mais antigo há ${g.maisAntigo} dias` : ''}` : '✓ nada pendente'}
-                ${g.lista.length > g.pend ? ` · ${g.lista.length - g.pend} recebido(s)` : ''}</span>
+            <span class="retornos-resumo"><b>${g.n}</b> ${g.n === 1 ? 'item' : 'itens'}${estado.grupo !== 'concluido' && g.maisAntigo ? ` · mais antigo há ${g.maisAntigo} dias` : ''}</span>
         </summary>
-        <table class="data-table retornos-tabela"><thead><tr>
-            <th>Envio</th><th>Despacho</th><th>Tipo</th><th>${estado.agrupar === 'tecnico' ? 'Unidade' : 'Técnico'}</th><th>Equipamento</th><th>IMEI</th><th>Situação</th>
-        </tr></thead><tbody>${g.lista.map(u => `<tr>
-            <td><a href="#" onclick="event.preventDefault(); retornosVerEnvio('${u.envio.id}')">${escapeHtml(u.envio.referencia || 'sem referência')}</a></td>
-            <td class="col-date">${u.envio.despachado_em ? new Date(u.envio.despachado_em).toLocaleDateString('pt-BR') : '—'}${u.dias != null && !u.retorno ? `<br><small class="${u.dias >= 30 ? 'texto-alerta' : ''}">há ${u.dias} dias</small>` : ''}</td>
-            <td><span class="visao-tipo">${escapeHtml(u.envio.tipo)}</span></td>
-            <td>${escapeHtml(estado.agrupar === 'tecnico' ? u.unidade : u.tecnico)}</td>
-            <td>${escapeHtml(u.desc)}</td>
-            <td class="mono">${escapeHtml(u.numero) || '<span class="visao-vazio">sem IMEI</span>'}</td>
-            <td>${u.retorno
-                ? `<span class="data-selo ok">✓ recebido ${new Date(u.retorno.recebido_em).toLocaleDateString('pt-BR')}</span>${u.retorno.obs ? `<div class="painel-lista-sub">${escapeHtml(u.retorno.obs)}</div>` : ''}
-                   ${semTabela ? '' : `<button class="link-btn" onclick="retornosDesfazer('${u.retorno.id}')">desfazer</button>`}`
-                : semTabela ? '<span class="data-selo pendente">pendente</span>'
-                : `<button class="btn-sm btn-neutral" onclick="retornosMarcar('${u.envio.id}', '${escapeHtml(u.chave)}')">Recebido</button>`}</td>
-        </tr>`).join('')}</tbody></table>
+        <div class="table-wrap"><table class="data-table retornos-tabela"><thead><tr>
+            <th>Pedido</th><th>${estado.grupo === 'informar' ? 'Entrega' : 'Atendimento'}</th><th>${estado.agrupar === 'tecnico' ? 'Unidade' : 'Técnico'}</th>
+            <th>Item</th><th>${estado.grupo === 'voltar' ? 'IMEI que volta' : 'IMEI'}</th><th>Situação</th><th></th>
+        </tr></thead><tbody>${g.lista.map(linhaHtml).join('')}</tbody></table></div>
     </details>`;
+}
+
+function linhaHtml(l) {
+    const { item, informe, pedido } = l;
+    const id = escapeHtml(pedido.id);
+    const os = informe?.referencia && informe.referencia !== pedido.referencia ? `<br><small>usado na OS ${escapeHtml(informe.referencia)}</small>` : '';
+    const obs = [item?.obs, informe?.obs, item?.baixa_obs || l.antigo?.obs].filter(Boolean);
+    const acao = l.grupo === 'informar' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}')">Informar</button>`
+        : l.grupo === 'tecnico' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}')">Atualizar</button>`
+        : l.grupo === 'concluido' ? `<button class="link-btn" onclick="${l.antigo ? `retornosDesfazerAntigo('${l.antigo.id}')` : `retornosDesfazer(${item.id})`}">desfazer</button>`
+        : `<button class="btn-sm btn-neutral" onclick="retornosBaixa(${item.id})">${l.grupo === 'resolver' ? 'Resolvido' : 'Recebido'}</button>
+           ${item.baixa_qtd ? `<button class="link-btn" onclick="retornosDesfazer(${item.id})">desfazer</button>` : ''}`;
+    return `<tr>
+        <td><a href="#" onclick="event.preventDefault(); retornosVerEnvio('${id}')">${escapeHtml(pedido.referencia || 'sem referência')}</a>${os}</td>
+        <td class="col-date">${dataBR(l.em)}${l.grupo !== 'concluido' && l.dias ? `<br><small class="${l.dias >= 30 ? 'texto-alerta' : ''}">há ${l.dias} dias</small>` : ''}</td>
+        <td>${escapeHtml(estado.agrupar === 'tecnico' ? l.unidade : l.tecnico)}</td>
+        <td>${l.peca.tipo === 'quantidade' ? `<b>${l.qtd}×</b> ` : ''}${escapeHtml(nomePeca(l.peca))}</td>
+        <td class="mono">${escapeHtml(l.imei) || '<span class="visao-vazio">sem IMEI</span>'}</td>
+        <td>${l.antigo ? `recebido em ${dataBR(l.antigo.em)}` : item ? escapeHtml(textoResposta(item, l.peca)) : 'sem resposta'}
+            ${item?.baixa_qtd ? `<div><span class="data-selo ok">✓ ${escapeHtml(textoBaixa(item))}</span></div>` : ''}
+            ${obs.map(o => `<div class="painel-lista-sub">${escapeHtml(o)}</div>`).join('')}
+            ${informe ? `<div class="painel-lista-sub">Responsável: ${escapeHtml(informe.responsavel)}</div>` : ''}</td>
+        <td>${acao}</td>
+    </tr>`;
 }
 
 // --- Ações ---
@@ -193,41 +160,54 @@ window.retornosBusca = input => {
         novo?.setSelectionRange(pos, pos);
     }, 250);
 };
-window.retornosFiltro = async (campo, valor, recarregar = false) => {
-    estado[campo] = valor;
-    if (recarregar) await renderRetornos(alvo);
-    else desenhar();
-};
+window.retornosFiltro = (campo, valor) => { estado[campo] = valor; desenhar(); };
 window.retornosAbrir = el => {
     if (el.open) estado.abertos.add(el.dataset.grupo); else estado.abertos.delete(el.dataset.grupo);
 };
 window.retornosVerEnvio = id => abrirVisualizacaoEnvio(id);
+window.retornosInformar = id => {
+    const p = pedidos.find(x => x.id === id);
+    if (p) abrirInforme(p, { responsaveis: config('responsaveis_acompanhamento') || [], aoSalvar: () => renderRetornos(alvo, true) });
+};
 
-window.retornosMarcar = async (historicoId, chave) => {
-    const u = unidades().find(x => String(x.envio.id) === String(historicoId) && x.chave === chave);
-    if (!u) return;
+window.retornosBaixa = async id => {
+    const l = linhas().find(x => x.item?.id === id);
+    if (!l) return;
+    const resolver = l.grupo === 'resolver';
+    const varios = l.qtd > 1;
     const v = await pedirCampos({
-        titulo: 'Retorno recebido',
-        mensagem: `${u.desc}${u.numero ? ` · IMEI ${u.numero}` : ''}\nEnviado para ${u.tecnico} (${u.envio.referencia || 'sem referência'}).`,
-        sim: 'Marcar recebido',
+        titulo: resolver ? 'Marcar como resolvido' : 'Recebido na Ranor',
+        mensagem: `${nomePeca(l.peca)}${l.imei ? ` · IMEI ${l.imei}` : ''}\nTécnico: ${l.tecnico} (${l.pedido.referencia || 'sem referência'}).`
+            + (resolver ? `\n${l.item.obs}` : ''),
+        sim: resolver ? 'Resolvido' : 'Marcar recebido',
         campos: [
-            { nome: 'data', rotulo: 'Recebido em', tipo: 'date', valor: hojeInput(), max: hojeInput() },
-            { nome: 'obs', rotulo: 'Observação (opcional)', placeholder: 'Ex: voltou o IMEI 8612... no lugar' }
+            ...(varios ? [{ nome: 'qtd', rotulo: `Quantidade (${resolver ? 'faltam resolver' : 'faltam chegar'} ${l.qtd})`, valor: String(l.qtd) }] : []),
+            { nome: 'data', rotulo: resolver ? 'Resolvido em' : 'Recebido em', tipo: 'date', valor: hojeInput(), max: hojeInput() },
+            { nome: 'obs', rotulo: 'Observação (opcional)', placeholder: resolver ? 'Como foi resolvido' : 'Ex: chegou com outro IMEI' }
         ],
-        validar: x => { const p = problemaData(x.data, { rotulo: 'A data' }); return p ? { campo: 'data', mensagem: p } : null; }
+        validar: x => {
+            if (varios && !(/^\d+$/.test(x.qtd) && Number(x.qtd) >= 1 && Number(x.qtd) <= l.qtd)) return { campo: 'qtd', mensagem: `Informe de 1 a ${l.qtd}.` };
+            const p = problemaData(x.data, { rotulo: 'A data' });
+            return p ? { campo: 'data', mensagem: p } : null;
+        }
     });
     if (!v) return;
-    const r = await registrarRetorno({ historico_id: historicoId, chave, recebido_em: deInput(v.data), obs: v.obs });
-    if (!r) { toast('Não foi possível registrar o retorno.', 'error'); return; }
-    cache.retornos = [...(cache.retornos || []).filter(x => x.id !== r.id), r];
-    desenhar();
-    toast('Retorno registrado.');
+    const { error } = await supabaseClient.rpc('dar_baixa', { item: id, quantidade: varios ? Number(v.qtd) : 1, em: deInput(v.data), observacao: v.obs });
+    if (error) toast(textoErro(error, 'Não foi possível registrar.'), 'error');
+    else toast(resolver ? 'Marcado como resolvido.' : 'Recebimento registrado.');
+    renderRetornos(alvo, true);
 };
 
 window.retornosDesfazer = async id => {
-    const ok = await confirmar({ titulo: 'Desfazer o retorno?', mensagem: 'A unidade volta a aparecer como pendente.', sim: 'Desfazer', nao: 'Manter' });
-    if (!ok) return;
-    if (!(await desfazerRetorno(id))) { toast('Não foi possível desfazer.', 'error'); return; }
-    cache.retornos = (cache.retornos || []).filter(x => String(x.id) !== String(id));
-    desenhar();
+    if (!(await confirmar({ titulo: 'Desfazer a baixa?', mensagem: 'O item volta a aparecer como pendente.', sim: 'Desfazer', nao: 'Manter' }))) return;
+    const { error } = await supabaseClient.rpc('desfazer_baixa', { item: id });
+    if (error) toast(textoErro(error, 'Não foi possível desfazer.'), 'error');
+    renderRetornos(alvo, true);
+};
+
+// Recebidos marcados na primeira versão desta tela (tabela retornos)
+window.retornosDesfazerAntigo = async id => {
+    if (!(await confirmar({ titulo: 'Desfazer o recebimento?', mensagem: 'O item volta para "Falta informar".', sim: 'Desfazer', nao: 'Manter' }))) return;
+    if (!(await desfazerRetorno(id))) toast('Não foi possível desfazer.', 'error');
+    renderRetornos(alvo, true);
 };

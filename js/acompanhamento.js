@@ -1,11 +1,13 @@
-// Tela do perfil "visualizador": só mostra o estágio de cada pedido, sem nenhuma ação que grave.
-// Os dados vêm da função acompanhamento_pedidos (sql/perfis.sql); as tabelas são bloqueadas para este perfil no banco.
+// Tela do perfil "visualizador", quem acompanha o técnico: o estágio de cada pedido e, nos que já saíram, o informe
+// de uso e retorno das peças (js/informe.js), única coisa que este perfil grava.
+// Os dados vêm da função acompanhamento_tecnico (sql/informes.sql); as tabelas são bloqueadas para este perfil no banco.
 import { supabaseClient, $, escapeHtml } from './config.js';
 import { FASES, rotuloFase, ordemFase } from './db.js';
 import { semEnvio, entregaDe, rotuloEntrega, iconeEntrega } from './entrega.js';
 import { PADROES, siteRastreio, urlRastreio } from './configuracoes.js';
 import { dataBR } from './datas.js';
 import { toast } from './toast.js';
+import { abrirInforme, excluirInforme, nomePeca, textoResposta, textoBaixa } from './informe.js';
 
 const POR_VEZ = 40;
 const ATUALIZAR_MS = 60000;
@@ -15,6 +17,7 @@ const ETAPAS = FASES.filter(f => f.chave !== 'rascunho');
 let recentes = [];       // em andamento + encerrados há pouco
 let encontrados = [];    // trazidos pela busca no banco (qualquer data)
 let sites = null;
+let responsaveis = [];
 let fase = '';           // '' = todas
 let limite = POR_VEZ;
 let atualizadoEm = null;
@@ -27,12 +30,15 @@ const norm = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowe
 const termo = () => $('acomp_busca').value.trim();
 
 async function buscarNoBanco(busca) {
-    const { data, error } = await supabaseClient.rpc('acompanhamento_pedidos', { busca });
+    let { data, error } = await supabaseClient.rpc('acompanhamento_tecnico', { busca });
+    // Sem o sql/informes.sql: só o estágio dos pedidos, como antes
+    if (error?.code === 'PGRST202') ({ data, error } = await supabaseClient.rpc('acompanhamento_pedidos', { busca }));
     if (error) {
         console.error('Erro ao carregar o acompanhamento:', error.message);
         return null;
     }
     sites = data.sites || PADROES.rastreio_links;
+    responsaveis = data.responsaveis || [];
     return data.pedidos;
 }
 
@@ -83,6 +89,44 @@ function envioHtml(p) {
         + (site ? `<button type="button" class="btn-sm btn-neutral" data-rastrear="${escapeHtml(p.id)}">Rastrear</button>` : '');
 }
 
+// "Falta informar" só cobra o que já foi entregue: em trânsito o técnico ainda não tem as peças
+const faltaInformar = p => p.fase === 'entregue' && p.falta > 0;
+
+// Peças com IMEI, o que já foi respondido e os informes. Só nos pedidos que entram no controle (p.pecas).
+function usoHtml(p) {
+    if (!p.pecas?.length) return '';
+    const respostas = p.informes.flatMap(f => f.itens);
+    const comTecnico = respostas.some(i => i.situacao === 'ficou');
+    const aberto = chave => abertos.has(chave + p.id) ? ' open' : '';
+    const pecas = p.pecas.map(x => {
+        const partes = respostas.filter(i => i.chave === x.chave).map(i => textoResposta(i, x) + (i.baixa_qtd ? ` (${textoBaixa(i)})` : ''));
+        if (x.recebido_antes) partes.push('recebido na Ranor');
+        if (x.falta) partes.push(x.tipo === 'quantidade' ? `falta informar ${x.falta}` : 'falta informar');
+        return `<li>${x.tipo === 'quantidade' ? `<b>${x.qtd}×</b> ` : ''}${escapeHtml(nomePeca(x))}
+            ${x.imei ? `<span class="visao-num">${escapeHtml(x.imei)}</span>` : ''}
+            <div class="small">${escapeHtml(partes.join(' · '))}</div></li>`;
+    }).join('');
+    const informes = p.informes.map(f => {
+        const travado = f.itens.some(i => i.baixa_qtd);
+        const obs = [...new Set(f.itens.map(i => i.obs).filter(Boolean)), f.obs].filter(Boolean);
+        return `<li><b>${dataBR(f.data_atendimento)}</b> · ${escapeHtml(f.tecnico)} · ${escapeHtml(f.unidade)}
+            <div class="small">Responsável: ${escapeHtml(f.responsavel)}${f.referencia ? ` · OS/ticket ${escapeHtml(f.referencia)}` : ''}</div>
+            ${obs.map(o => `<div class="small">Obs.: ${escapeHtml(o)}</div>`).join('')}
+            ${f.itens.length ? `<button type="button" class="link-btn" data-corrigir="${f.id}" data-pedido="${escapeHtml(p.id)}">Corrigir</button>
+                ${travado ? '' : `<button type="button" class="link-btn" data-excluir="${f.id}" data-pedido="${escapeHtml(p.id)}">Excluir</button>`}`
+                : '<div class="small">Itens respondidos depois, em outro informe.</div>'}</li>`;
+    }).join('');
+    return `<div class="acomp-uso">
+        <div class="acomp-uso-topo">
+            <span class="data-selo ${p.falta ? 'pendente' : 'ok'}">${p.falta ? `falta informar ${p.falta} ${p.falta === 1 ? 'item' : 'itens'}` : '✓ tudo informado'}</span>
+            ${comTecnico ? '<span class="data-selo pendente">há itens com o técnico</span>' : ''}
+            ${p.falta || comTecnico ? `<button type="button" class="btn-sm" data-informar="${escapeHtml(p.id)}">Informar uso e retorno</button>` : ''}
+        </div>
+        <details data-itens="uso:${escapeHtml(p.id)}"${aberto('uso:')}><summary>Peças enviadas e IMEIs</summary><ul>${pecas}</ul></details>
+        ${informes ? `<details data-itens="inf:${escapeHtml(p.id)}"${aberto('inf:')}><summary>Informes (${p.informes.length})</summary><ul>${informes}</ul></details>` : ''}
+    </div>`;
+}
+
 function pedidoHtml(p) {
     const itens = p.itens || [];
     const total = itens.reduce((s, i) => s + (parseInt(i.qty) || 0), 0);
@@ -96,7 +140,8 @@ function pedidoHtml(p) {
         </div>
         ${linhaDoTempo(p)}
         <div class="acomp-envio">${envioHtml(p)}</div>
-        ${itens.length ? `<details data-itens="${escapeHtml(p.id)}"${abertos.has(p.id) ? ' open' : ''}>
+        ${usoHtml(p)}
+        ${itens.length && !p.pecas?.length ? `<details data-itens="${escapeHtml(p.id)}"${abertos.has(p.id) ? ' open' : ''}>
             <summary>Itens (${total})</summary>
             <ul>${itens.map(i => `<li><b>${escapeHtml(i.qty)}×</b> ${escapeHtml(i.desc)}</li>`).join('')}</ul>
         </details>` : ''}
@@ -106,17 +151,19 @@ function pedidoHtml(p) {
 function render() {
     const t = norm(termo());
     const todos = [...new Map([...encontrados, ...recentes].map(p => [p.id, p])).values()]
-        .filter(p => !t || norm([p.destinatario, p.unidade, p.referencia, p.rastreio].join(' ')).includes(t))
+        .filter(p => !t || norm([p.destinatario, p.unidade, p.referencia, p.rastreio, ...(p.pecas || []).map(x => x.imei)].join(' ')).includes(t))
         .sort((a, b) => new Date(b.fase_em) - new Date(a.fase_em));
 
     const botao = (chave, rotulo, n) =>
         `<button type="button" data-fase="${chave}" class="acomp-filtro${fase === chave ? ' ativo' : ''}" aria-pressed="${fase === chave}">${rotulo} <b>${n}</b></button>`;
     const contar = chave => todos.filter(p => p.fase === chave).length;
+    const pendentes = todos.filter(faltaInformar);
     $('acomp_fases').innerHTML = botao('', 'Todos', todos.length)
+        + (pendentes.length || fase === 'informar' ? botao('informar', 'Falta informar', pendentes.length) : '')
         + ETAPAS.map(e => botao(e.chave, e.rotulo, contar(e.chave))).join('')
         + (contar('cancelado') || fase === 'cancelado' ? botao('cancelado', 'Cancelado', contar('cancelado')) : '');
 
-    const lista = fase ? todos.filter(p => p.fase === fase) : todos;
+    const lista = fase === 'informar' ? pendentes : fase ? todos.filter(p => p.fase === fase) : todos;
     $('acomp_lista').innerHTML = lista.slice(0, limite).map(pedidoHtml).join('')
         + (lista.length > limite ? `<button type="button" class="btn-outline" data-mais>Ver mais (${lista.length - limite})</button>` : '')
         || '<div class="empty-state">Nenhum pedido encontrado.</div>';
@@ -140,6 +187,13 @@ function aoDigitar() {
     }, 400);
 }
 
+// Depois de gravar um informe: os pedidos trazidos pela busca também mudaram
+async function recarregarTudo() {
+    const busca = termo();
+    if (encontrados.length && busca.length >= 3) encontrados = await buscarNoBanco(busca) || encontrados;
+    await atualizarAcompanhamento();
+}
+
 async function copiar(texto) {
     try {
         await navigator.clipboard.writeText(texto);
@@ -157,6 +211,20 @@ async function aoClicar(e) {
     if (codigo) {
         if (await copiar(codigo.dataset.copiar)) toast('Código copiado.');
         else toast('Não foi possível copiar o código.', 'error');
+        return;
+    }
+    const acharPedido = id => [...encontrados, ...recentes].find(x => x.id === id);
+    const informar = e.target.closest('[data-informar], [data-corrigir]');
+    if (informar) {
+        const { corrigir, pedido, informar: id } = informar.dataset;
+        const p = acharPedido(pedido || id);
+        if (p) abrirInforme(p, { informeId: corrigir ? Number(corrigir) : null, responsaveis, aoSalvar: recarregarTudo });
+        return;
+    }
+    const excluir = e.target.closest('[data-excluir]');
+    if (excluir) {
+        const f = acharPedido(excluir.dataset.pedido)?.informes.find(x => x.id === Number(excluir.dataset.excluir));
+        if (f && await excluirInforme(f)) recarregarTudo();
         return;
     }
     const rastrear = e.target.closest('[data-rastrear]');

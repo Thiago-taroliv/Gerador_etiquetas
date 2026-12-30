@@ -10,7 +10,8 @@ import { toast } from './toast.js';
 // --- Modais empilhados: Esc e o clique fora fecham só o de cima ---
 const pilha = [];
 
-export function abrirModal(html, classe = '') {
+// podeFechar (opcional): pergunta antes de o Esc, o clique fora ou o botão Fechar fecharem; modal.fechar() não pergunta
+export function abrirModal(html, classe = '', podeFechar = null) {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay visao-overlay';
     overlay.innerHTML = `<div class="modal-card ${classe}" role="dialog" aria-modal="true">${html}</div>`;
@@ -22,10 +23,11 @@ export function abrirModal(html, classe = '') {
             overlay.remove();
             const i = pilha.indexOf(modal);
             if (i >= 0) pilha.splice(i, 1);
-        }
+        },
+        async tentarFechar() { if (!podeFechar || await podeFechar()) modal.fechar(); }
     };
-    overlay.addEventListener('click', e => { if (e.target === overlay) modal.fechar(); });
-    overlay.addEventListener('click', e => { if (e.target.closest('[data-fechar]')) modal.fechar(); });
+    overlay.addEventListener('click', e => { if (e.target === overlay) modal.tentarFechar(); });
+    overlay.addEventListener('click', e => { if (e.target.closest('[data-fechar]')) modal.tentarFechar(); });
     document.body.appendChild(overlay);
     pilha.push(modal);
     return modal;
@@ -37,7 +39,7 @@ document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || !pilha.length) return;
     if (document.querySelector('.dialogo-overlay')) return; // a pergunta de cima fecha primeiro
     e.stopPropagation();
-    pilha[pilha.length - 1].fechar();
+    pilha[pilha.length - 1].tentarFechar();
 }, true);
 
 // --- Formatação ---
