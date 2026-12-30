@@ -2,6 +2,7 @@
 // A lista é agrupada por técnico (todos os envios dele, um bloco por envio) ou por envio.
 import { $, escapeHtml } from './config.js';
 import { dataBR } from './datas.js';
+import { icone } from './icones.js';
 import {
     atendimento, equipamentosComTecnico, respostasDo, perguntarEquipamento, perguntarSobras, responderVarios,
     alterarAtendimento, apagarResposta, nomePeca, imeiHtml, textoResposta, textoBaixa
@@ -35,32 +36,40 @@ function equipamentos(pedidos) {
 export const totalComTecnicos = pedidos => equipamentos(pedidos.filter(p => p.pecas)).filter(e => e.dias !== null).length;
 
 function tempo(dias) {
-    if (dias === null) return '<span class="uso-dias">a caminho</span>';
-    const velho = dias > env.prazo;
-    return `<span class="uso-dias${velho ? ' texto-alerta' : ''}">${dias === 0 ? 'chegou hoje' : `${velho ? 'parado ' : ''}há ${dias} dia${dias === 1 ? '' : 's'}`}</span>`;
+    if (dias === null) return `<span class="etiqueta caminho">${icone('caminhao')}a caminho</span>`;
+    return `<span class="etiqueta${dias > env.prazo ? ' atraso' : ''}">${dias === 0 ? 'chegou hoje' : `há ${dias} dia${dias === 1 ? '' : 's'}`}</span>`;
 }
 
-function equipamentoHtml(e, comTecnico) {
+// Iniciais do primeiro e do último nome
+export function seloNome(nome) {
+    const partes = nome.split(/\s+/).filter(x => /^\p{L}/u.test(x));
+    const letras = [partes[0], partes.length > 1 && partes[partes.length - 1]].filter(Boolean).map(x => x[0]).join('').toUpperCase();
+    return `<span class="selo-nome" aria-hidden="true">${escapeHtml(letras) || icone('pessoa')}</span>`;
+}
+const seloEnvio = () => `<span class="selo-nome envio">${icone('caixa')}</span>`;
+
+// solto: fora do bloco do envio (busca), precisa dizer de quem é e há quanto tempo
+function equipamentoHtml(e, solto) {
     const marcado = marcados?.has(idDe(e));
     return `<li><button type="button" class="uso-linha" data-equip="${escapeHtml(idDe(e))}"${marcados ? ` aria-pressed="${marcado}"` : ''}>
-        ${marcados ? `<span class="uso-marca">${marcado ? '✓' : ''}</span>` : ''}
-        <span class="uso-dados">${imeiHtml(e.peca.imei)}<span>${escapeHtml([nomePeca(e.peca), comTecnico && e.pedido.referencia, comTecnico && e.pedido.destinatario].filter(Boolean).join(' · '))}</span></span>
-        ${tempo(e.dias)}</button></li>`;
+        ${marcados ? `<span class="uso-marca">${marcado ? icone('certo') : ''}</span>` : ''}
+        <span class="uso-dados">${imeiHtml(e.peca.imei)}${escapeHtml([nomePeca(e.peca), solto && e.pedido.referencia, solto && e.pedido.destinatario].filter(Boolean).join(' · '))}</span>
+        ${solto ? tempo(e.dias) : ''}${marcados ? '' : icone('avancar')}</button></li>`;
 }
 
 function respostaHtml(r, comTecnico) {
     const { item, informe, peca, pedido } = r;
     const acoes = item.baixa_qtd ? '' : `<div class="btn-group">
-        ${peca.tipo === 'quantidade' ? '' : `<button type="button" class="btn-sm btn-neutral" data-mudar="${item.id}">Mudar</button>`}
-        <button type="button" class="btn-sm btn-neutral" data-apagar="${item.id}">Apagar</button></div>`;
+        ${peca.tipo === 'quantidade' ? '' : `<button type="button" class="botao-texto" data-mudar="${item.id}">Mudar</button>`}
+        <button type="button" class="botao-texto" data-apagar="${item.id}">Apagar</button></div>`;
     return `<li class="uso-feito"><div>${peca.tipo === 'quantidade' ? `<b>${escapeHtml(peca.descricao)}</b>` : imeiHtml(peca.imei)}
         <div>${peca.tipo === 'quantidade' ? '' : `${escapeHtml(nomePeca(peca))}: `}${escapeHtml(textoResposta(item, peca))}</div>
         <div class="small">${escapeHtml([dataBR(informe.data_atendimento), informe.unidade, informe.referencia || pedido.referencia, comTecnico && informe.tecnico, `Responsável: ${informe.responsavel}`].filter(Boolean).join(' · '))}</div>
         ${item.obs ? `<div class="small">Obs.: ${escapeHtml(item.obs)}</div>` : ''}
-        ${item.baixa_qtd ? `<div><span class="data-selo ok">✓ ${escapeHtml(textoBaixa(item))}</span></div>` : ''}</div>${acoes}</li>`;
+        ${item.baixa_qtd ? `<div><span class="etiqueta ok">${escapeHtml(textoBaixa(item))}</span></div>` : ''}</div>${acoes}</li>`;
 }
 
-const lista = (itens, vazio) => itens.length ? `<ul class="uso-lista">${itens.join('')}</ul>` : `<div class="empty-state">${vazio}</div>`;
+const lista = (itens, vazio) => itens.length ? `<ul class="uso-lista uso-cartao">${itens.join('')}</ul>` : `<div class="empty-state uso-cartao">${vazio}</div>`;
 
 // Números: IMEI ou OS. Letras: técnico ou unidade.
 function busca() {
@@ -85,16 +94,17 @@ function grupos(filtro) {
         .sort((a, b) => (b.n > 0) - (a.n > 0) || (b.dias ?? -1) - (a.dias ?? -1) || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
 
-const seletorHtml = () => `<div class="uso-agrupar" role="group" aria-label="Agrupar">${[['tecnico', 'Por técnico'], ['envio', 'Por envio']].map(([k, rotulo]) =>
-    `<button type="button" class="acomp-filtro${agrupar === k ? ' ativo' : ''}" aria-pressed="${agrupar === k}" data-agrupar="${k}">${rotulo}</button>`).join('')}</div>`;
+const seletorHtml = () => `<div class="escolha" role="group" aria-label="Agrupar">${[['tecnico', 'Por técnico'], ['envio', 'Por envio']].map(([k, rotulo]) =>
+    `<button type="button" aria-pressed="${agrupar === k}" data-agrupar="${k}">${rotulo}</button>`).join('')}</div>`;
 
 function grupoHtml(g) {
     const p = g.pedidos[0];
     const detalhe = agrupar === 'envio' ? [nomeTecnico(p), p.unidade !== p.destinatario && p.unidade] : [g.pedidos.length > 1 && `${g.pedidos.length} envios`];
     const situacao = [g.n && `${g.n} com ${agrupar === 'envio' ? 'o técnico' : 'ele'}`, g.caminho && `${g.caminho} a caminho`, !g.n && !g.caminho && 'nada pendente'];
     return `<li><button type="button" class="uso-linha" data-grupo="${escapeHtml(g.chave)}">
-        <span class="uso-dados"><b class="uso-nome">${escapeHtml(g.nome)}</b><span>${escapeHtml([...detalhe, ...situacao].filter(Boolean).join(' · '))}</span></span>
-        ${g.n ? tempo(g.dias) : ''}</button></li>`;
+        ${agrupar === 'envio' ? seloEnvio() : seloNome(g.nome)}
+        <span class="uso-dados"><b class="uso-nome">${escapeHtml(g.nome)}</b>${escapeHtml([...detalhe, ...situacao].filter(Boolean).join(' · '))}</span>
+        ${g.n ? tempo(g.dias) : ''}${icone('avancar')}</button></li>`;
 }
 
 // Um bloco por envio, com os equipamentos dele
@@ -103,18 +113,18 @@ function blocosHtml(eq) {
     eq.forEach(e => blocos.set(e.pedido, [...(blocos.get(e.pedido) || []), e]));
     return [...blocos].map(([p, l]) => {
         const todos = marcados && l.every(e => marcados.has(idDe(e)));
-        return `<section class="uso-bloco"><div class="uso-bloco-topo"><div><b>${escapeHtml(nomeEnvio(p))}</b>
-            <span class="small">${escapeHtml([p.unidade !== p.destinatario && p.unidade, p.fase === 'entregue' ? `entregue em ${dataBR(p.entregue_em || p.fase_em)}` : 'a caminho', `${l.length} ${l.length === 1 ? 'item' : 'itens'}`].filter(Boolean).join(' · '))}</span></div>
-            ${marcados && l.length > 1 ? `<button type="button" class="link-btn" data-bloco="${escapeHtml(p.id)}">${todos ? 'Desmarcar' : 'Marcar todos'}</button>` : ''}</div>
+        return `<section class="uso-bloco uso-cartao"><div class="uso-bloco-topo"><div><b>${escapeHtml(nomeEnvio(p))}</b>
+            ${escapeHtml([p.unidade !== p.destinatario && p.unidade, p.fase === 'entregue' && `entregue em ${dataBR(p.entregue_em || p.fase_em)}`, `${l.length} ${l.length === 1 ? 'item' : 'itens'}`].filter(Boolean).join(' · '))}</div>
+            ${marcados && l.length > 1 ? `<button type="button" class="botao-texto" data-bloco="${escapeHtml(p.id)}">${todos ? 'Desmarcar' : 'Marcar todos'}</button>` : tempo(l[0].dias)}</div>
             <ul class="uso-lista">${l.map(e => equipamentoHtml(e, false)).join('')}</ul></section>`;
     }).join('');
 }
 
-function linhaAtendimento() {
-    const partes = [`Atendimento: ${atendimento.data ? `<b class="texto-alerta">${dataBR(atendimento.data)}</b>` : 'hoje'}`,
+function linhaAtendimento(solto) {
+    const partes = [`Atendimento ${atendimento.data ? `<b class="texto-alerta">em ${dataBR(atendimento.data)}</b>` : 'de hoje'}`,
         atendimento.unidade && escapeHtml(atendimento.unidade), atendimento.referencia && `OS ${escapeHtml(atendimento.referencia)}`,
         atendimento.responsavel && `Responsável: ${escapeHtml(atendimento.responsavel)}`].filter(Boolean);
-    return `<div class="uso-atendimento">${partes.join(' · ')} <button type="button" class="link-btn" data-alterar>alterar</button></div>`;
+    return `<div class="uso-atendimento${solto ? ' solto' : ''}">${icone('calendario')}<span>${partes.join(' · ')}</span><button type="button" class="botao-texto" data-alterar>Alterar</button></div>`;
 }
 
 export function desenharUso() {
@@ -125,7 +135,7 @@ export function desenharUso() {
     if (numero) {
         const abertos = achados(numero);
         const feitos = pedidosDoControle().flatMap(respostasDo).filter(r => r.peca.tipo !== 'quantidade' && ((r.peca.imei || '').includes(numero) || (r.item.imei_removido || '').includes(numero)));
-        html = linhaAtendimento() + lista(abertos.map(e => equipamentoHtml(e, true)), feitos.length ? 'Nenhum em aberto com esse número.' : 'Nenhum equipamento com esse número.')
+        html = linhaAtendimento(true) + lista(abertos.map(e => equipamentoHtml(e, true)), feitos.length ? 'Nenhum em aberto com esse número.' : 'Nenhum equipamento com esse número.')
             + (feitos.length ? `<h3>Já informados</h3>${lista(feitos.map(r => respostaHtml(r, true)))}` : '');
     } else if (texto || !pedidosAbertos().length) {
         html = seletorHtml() + lista(grupos(norm(texto)).map(grupoHtml), texto ? 'Nada encontrado com esse nome.' : 'Nenhum pedido para informar ainda.');
@@ -135,15 +145,17 @@ export function desenharUso() {
         const eq = equipamentos(pedidos);
         const feitos = pedidos.flatMap(respostasDo).sort((a, b) => b.informe.data_atendimento.localeCompare(a.informe.data_atendimento) || b.item.id - a.item.id);
         const caminho = eq.filter(e => e.dias === null).length;
-        html = `<div class="uso-topo"><button type="button" class="link-btn" data-voltar>← ${agrupar === 'envio' ? 'Envios' : 'Técnicos'}</button><h2>${escapeHtml(agrupar === 'envio' ? `${nomeEnvio(p)} · ${nomeTecnico(p)}` : nomeTecnico(p))}</h2></div>
-            ${linhaAtendimento()}
-            <div class="uso-topo"><h3>Com o técnico: ${eq.length - caminho}${caminho ? ` · a caminho: ${caminho}` : ''}</h3>
-                ${eq.length > 1 ? `<button type="button" class="link-btn" data-varias>${marcados ? 'Cancelar' : 'Marcar várias'}</button>` : ''}</div>
-            ${blocosHtml(eq) || '<div class="empty-state">Tudo informado. Nenhum equipamento com o técnico.</div>'}
+        html = `<button type="button" class="botao-texto uso-voltar" data-voltar>${icone('voltar')}${agrupar === 'envio' ? 'Envios' : 'Técnicos'}</button>
+            <div class="uso-cartao"><div class="uso-pessoa">${agrupar === 'envio' ? seloEnvio() : seloNome(nomeTecnico(p))}<div><h2>${escapeHtml(agrupar === 'envio' ? `${nomeEnvio(p)} · ${nomeTecnico(p)}` : nomeTecnico(p))}</h2>
+                <div class="uso-contagem">${eq.length - caminho} com o técnico${caminho ? ` · ${caminho} a caminho` : ''}</div></div></div>
+            ${linhaAtendimento()}</div>
+            <div class="uso-topo"><h3>${eq.length ? (marcados ? 'Marque os equipamentos' : 'Toque para informar') : ''}</h3>
+                ${eq.length > 1 ? `<button type="button" class="botao-texto" data-varias>${marcados ? 'Cancelar' : 'Marcar várias'}</button>` : ''}</div>
+            ${blocosHtml(eq) || '<div class="empty-state uso-cartao">Tudo informado. Nenhum equipamento com o técnico.</div>'}
             ${marcados ? `<div class="uso-barra"><button type="button" data-lote="devolver"${marcados.size ? '' : ' disabled'}>Vão devolver (${marcados.size})</button>
                 <button type="button" class="btn-neutral" data-lote="instalado"${marcados.size ? '' : ' disabled'}>Instalou, sem tirar outro (${marcados.size})</button></div>` : ''}
-            ${!marcados && pedidos.some(p => p.pecas.some(x => x.tipo === 'quantidade')) ? `<button type="button" class="btn-neutral uso-sobras" data-sobras>Sobrou ou vai voltar alguma peça?
-                <small>Chicote, suporte e outras sem IMEI. Só avise se sobrou; o resto conta como usado.</small></button>` : ''}
+            ${!marcados && pedidos.some(p => p.pecas.some(x => x.tipo === 'quantidade')) ? `<div class="uso-cartao uso-sobras"><button type="button" class="uso-linha" data-sobras>${seloEnvio()}
+                <span class="uso-dados"><b class="uso-nome">Sobrou ou vai voltar alguma peça?</b>Chicote, suporte e outras sem IMEI. Só avise se sobrou; o resto conta como usado.</span>${icone('avancar')}</button></div>` : ''}
             ${feitos.length ? `<details class="uso-feitos"${el.querySelector('.uso-feitos')?.open ? ' open' : ''}><summary>Já informados (${feitos.length})</summary>${lista(feitos.map(r => respostaHtml(r, false)))}</details>` : ''}`;
     }
     el.innerHTML = html;

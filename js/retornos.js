@@ -1,19 +1,21 @@
 // Painel > Retornos (BETA): o que vai voltar, o que está com o técnico (sem resposta) e o que precisa ser resolvido. A Ranor dá baixa aqui quando o material chega. Dados e regras: sql/informes.sql.
 import { supabaseClient, escapeHtml } from './config.js';
 import { desfazerRetorno } from './db.js';
-import { perguntarEquipamento, equipamentosComTecnico, respostasDo, nomePeca, textoResposta, textoBaixa, textoErro } from './informe.js';
+import { perguntarEquipamento, equipamentosComTecnico, respostasDo, nomePeca, imeiHtml, textoResposta, textoBaixa, textoErro } from './informe.js';
 import { pedirCampos, confirmar } from './dialogo.js';
 import { hojeInput, deInput, problemaData, dataBR } from './datas.js';
 import { abrirVisualizacaoEnvio } from './envioView.js';
 import { toast } from './toast.js';
+import { icone } from './icones.js';
+import { seloNome } from './usoTecnico.js';
 import { config } from './configuracoes.js';
 
 const DIA = 864e5;
 const GRUPOS = {
-    voltar: { rotulo: 'Vão voltar', explica: 'Informados como devolução ou removidos, ainda não chegaram' },
-    tecnico: { rotulo: 'Com o técnico', explica: 'Entregues, ainda sem informar o uso' },
-    resolver: { rotulo: 'Para resolver', explica: 'Perdido, com o cliente ou outra situação' },
-    concluido: { rotulo: 'Concluídos', explica: 'Recebidos na Ranor ou resolvidos' }
+    voltar: { icone: 'devolver', rotulo: 'Vão voltar', explica: 'Informados como devolução ou removidos, ainda não chegaram' },
+    tecnico: { icone: 'pessoa', rotulo: 'Com o técnico', explica: 'Entregues, ainda sem informar o uso' },
+    resolver: { icone: 'alerta', rotulo: 'Para resolver', explica: 'Perdido, com o cliente ou outra situação' },
+    concluido: { icone: 'certo', rotulo: 'Concluídos', explica: 'Recebidos na Ranor ou resolvidos' }
 };
 
 let pedidos = null;
@@ -88,7 +90,7 @@ function desenhar() {
         <div class="painel-tiles retornos-tiles" role="group" aria-label="O que mostrar">
             ${Object.entries(GRUPOS).map(([k, g]) => `<div class="painel-tile clicavel${estado.grupo === k ? ' ativo' : ''}" role="button" tabindex="0" aria-pressed="${estado.grupo === k}"
                 onclick="retornosFiltro('grupo', '${k}')" onkeydown="if (event.key === 'Enter') this.click()">
-                <div class="painel-tile-rotulo">${g.rotulo}</div>
+                <div class="painel-tile-rotulo">${icone(g.icone)}${g.rotulo}</div>
                 <div class="painel-tile-valor">${soma(todas.filter(l => l.grupo === k))}</div>
                 <div class="painel-explica">${g.explica}</div></div>`).join('')}
         </div>
@@ -109,8 +111,8 @@ function desenhar() {
 function grupoHtml(g) {
     return `<details class="retornos-grupo"${estado.abertos.has(g.chave) ? ' open' : ''} data-grupo="${escapeHtml(g.chave)}" ontoggle="retornosAbrir(this)">
         <summary>
-            <span class="retornos-nome">${escapeHtml(g.nome)}</span>
-            <span class="retornos-resumo"><b>${g.n}</b> ${g.n === 1 ? 'item' : 'itens'}${estado.grupo !== 'concluido' && g.maisAntigo ? ` · mais antigo há ${g.maisAntigo} dias` : ''}</span>
+            ${icone('avancar')}${estado.agrupar === 'tecnico' ? seloNome(g.nome) : ''}<span class="retornos-nome">${escapeHtml(g.nome)}</span>
+            <span class="retornos-resumo"><b>${g.n}</b> ${g.n === 1 ? 'item' : 'itens'}${estado.grupo !== 'concluido' && g.maisAntigo ? ` · o mais antigo há ${g.maisAntigo} dia${g.maisAntigo === 1 ? '' : 's'}` : ''}</span>
         </summary>
         <div class="table-wrap"><table class="data-table retornos-tabela"><thead><tr>
             <th>Pedido</th><th>${estado.grupo === 'tecnico' ? 'Entrega' : 'Atendimento'}</th><th>${estado.agrupar === 'tecnico' ? 'Unidade' : 'Técnico'}</th>
@@ -125,17 +127,17 @@ function linhaHtml(l) {
     const os = informe?.referencia && informe.referencia !== pedido.referencia ? `<br><small>usado na OS ${escapeHtml(informe.referencia)}</small>` : '';
     const obs = [item?.obs, informe?.obs, item?.baixa_obs || l.antigo?.obs].filter(Boolean);
     const acao = l.grupo === 'tecnico' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}', '${escapeHtml(l.peca.chave)}')">Informar</button>`
-        : l.grupo === 'concluido' ? `<button class="link-btn" onclick="${l.antigo ? `retornosDesfazerAntigo('${l.antigo.id}')` : `retornosDesfazer(${item.id})`}">desfazer</button>`
+        : l.grupo === 'concluido' ? `<button class="botao-texto" onclick="${l.antigo ? `retornosDesfazerAntigo('${l.antigo.id}')` : `retornosDesfazer(${item.id})`}">desfazer</button>`
         : `<button class="btn-sm btn-neutral" onclick="retornosBaixa(${item.id})">${l.grupo === 'resolver' ? 'Resolvido' : 'Recebido'}</button>
-           ${item.baixa_qtd ? `<button class="link-btn" onclick="retornosDesfazer(${item.id})">desfazer</button>` : ''}`;
+           ${item.baixa_qtd ? `<button class="botao-texto" onclick="retornosDesfazer(${item.id})">desfazer</button>` : ''}`;
     return `<tr>
         <td><a href="#" onclick="event.preventDefault(); retornosVerEnvio('${id}')">${escapeHtml(pedido.referencia || 'sem referência')}</a>${os}</td>
-        <td class="col-date">${dataBR(l.em)}${l.grupo !== 'concluido' && l.dias ? `<br><small class="${l.dias > (l.grupo === 'tecnico' ? config('retorno_prazo_dias') : 30) ? 'texto-alerta' : ''}">há ${l.dias} dias</small>` : ''}</td>
+        <td class="col-date">${dataBR(l.em)}${l.grupo !== 'concluido' && l.dias ? `<br><span class="etiqueta${l.dias > (l.grupo === 'tecnico' ? config('retorno_prazo_dias') : 30) ? ' atraso' : ''}">há ${l.dias} dia${l.dias === 1 ? '' : 's'}</span>` : ''}</td>
         <td>${escapeHtml(estado.agrupar === 'tecnico' ? l.unidade : l.tecnico)}</td>
         <td>${l.peca.tipo === 'quantidade' ? `<b>${l.qtd}×</b> ` : ''}${escapeHtml(nomePeca(l.peca))}</td>
-        <td class="mono">${escapeHtml(l.imei) || '<span class="visao-vazio">sem IMEI</span>'}</td>
+        <td>${l.imei ? imeiHtml(l.imei) : '<span class="small">sem IMEI</span>'}</td>
         <td>${l.antigo ? `recebido em ${dataBR(l.antigo.em)}` : item ? escapeHtml(textoResposta(item, l.peca)) : 'sem resposta'}
-            ${item?.baixa_qtd ? `<div><span class="data-selo ok">✓ ${escapeHtml(textoBaixa(item))}</span></div>` : ''}
+            ${item?.baixa_qtd ? `<div><span class="etiqueta ok">${escapeHtml(textoBaixa(item))}</span></div>` : ''}
             ${obs.map(o => `<div class="painel-lista-sub">${escapeHtml(o)}</div>`).join('')}
             ${informe ? `<div class="painel-lista-sub">Responsável: ${escapeHtml(informe.responsavel)}</div>` : ''}</td>
         <td>${acao}</td>

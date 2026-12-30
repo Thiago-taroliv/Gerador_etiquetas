@@ -52,13 +52,13 @@
             <div id="acomp_abas" class="acomp-abas" style="display: none;"></div>
             <!-- INFORMAR USO (js/usoTecnico.js) -->
             <div id="acomp_uso" style="display: none;">
-                <input id="uso_busca" class="uso-busca" type="text" autocomplete="off" aria-label="Final do IMEI, OS ou nome do técnico" placeholder="Final do IMEI, OS ou nome do técnico">
+                <div class="campo-busca uso-busca"><input id="uso_busca" type="text" autocomplete="off" aria-label="Final do IMEI, OS ou nome do técnico" placeholder="Final do IMEI, OS ou técnico"></div>
                 <div id="uso_corpo"></div>
             </div>
             <div id="acomp_pedidos">
             <div class="acomp-busca">
-                <input id="acomp_busca" type="text" aria-label="Buscar pedido" placeholder="Buscar por OS/ticket, destinatário, unidade, rastreio ou IMEI...">
-                <button type="button" id="acomp_atualizar" class="btn-outline">Atualizar</button>
+                <div class="campo-busca"><input id="acomp_busca" type="text" aria-label="Buscar pedido por OS/ticket, destinatário, unidade, rastreio ou IMEI" placeholder="OS, destinatário, unidade, rastreio ou IMEI"></div>
+                <button type="button" id="acomp_atualizar" class="btn-outline" aria-label="Atualizar"><span>Atualizar</span></button>
             </div>
             <div id="acomp_fases" class="acomp-fases"></div>
             <div id="acomp_lista"><div class="empty-state">Carregando...</div></div>
@@ -107,7 +107,7 @@
                             <select id="kanban_transportadora" class="kanban-filtro" onchange="renderKanban()" title="Mostrar só os pedidos desta transportadora">
                                 <option value="">Todas as transportadoras</option>
                             </select>
-                            <button class="btn-outline" onclick="carregarViewKanban()">🔄 Atualizar</button>
+                            <button class="btn-outline" onclick="carregarViewKanban()">Atualizar</button>
                             <div class="menu-novo">
                                 <button type="button" onclick="alternarMenuNovo(event)">+ Novo pedido ▾</button>
                                 <div id="menu_novo" class="menu-novo-lista" style="display:none;">
@@ -139,7 +139,7 @@
                                 <button type="button" class="painel-visao" data-visao="configuracao" onclick="mudarVisaoPainel('configuracao')">Configuração</button>
                                 <button type="button" class="painel-visao" data-visao="retornos" onclick="mudarVisaoPainel('retornos')">Retornos <span class="selo-beta">beta</span></button>
                             </div>
-                            <button class="btn-outline" onclick="carregarPainel(true)">🔄 Atualizar</button>
+                            <button class="btn-outline" onclick="carregarPainel(true)">Atualizar</button>
                         </div>
                     </div>
                     <div class="painel-filtros" id="painel_filtros">
@@ -542,7 +542,7 @@
                                     Logins novos são criados no Supabase e aparecem aqui como "Sem acesso".</div>
                             </div>
                             <div class="kanban-acoes">
-                                <button class="btn-outline" onclick="renderAcessos()">🔄 Atualizar</button>
+                                <button class="btn-outline" onclick="renderAcessos()">Atualizar</button>
                             </div>
                         </div>
                         <div id="acessos_lista" class="table-wrap"></div>
@@ -560,7 +560,7 @@
                             </div>
                             <div class="kanban-acoes">
                                 <button class="btn-outline" onclick="verHistoricoComoPlanilha(this)" title="Os envios dos filtros abaixo no modelo da planilha de envio (só visualização)">▦ Ver como planilha</button>
-                                <button class="btn-outline" onclick="loadHistoricoView()">🔄 Atualizar</button>
+                                <button class="btn-outline" onclick="loadHistoricoView()">Atualizar</button>
                             </div>
                         </div>
 

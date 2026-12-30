@@ -7,6 +7,7 @@ import { semEnvio, entregaDe, rotuloEntrega, iconeEntrega } from './entrega.js';
 import { PADROES, siteRastreio, urlRastreio } from './configuracoes.js';
 import { dataBR } from './datas.js';
 import { toast } from './toast.js';
+import { icone } from './icones.js';
 import { equipamentosComTecnico, respostasDo, nomePeca, imeiHtml, textoResposta, textoBaixa } from './informe.js';
 import { iniciarUso, desenharUso, abrirGrupoDo, totalComTecnicos } from './usoTecnico.js';
 
@@ -108,7 +109,7 @@ function usoHtml(p) {
             ${partes.length ? `<div class="small">${escapeHtml(partes.join(' · '))}</div>` : ''}</li>`;
     }).join('');
     return `<div class="acomp-uso">
-        <details data-itens="uso:${escapeHtml(p.id)}"${abertos.has('uso:' + p.id) ? ' open' : ''}><summary>Peças e IMEIs${com.length ? ` (${com.length} ${p.fase === 'entregue' ? 'com o técnico' : 'a caminho'})` : ''}</summary><ul>${pecas}</ul></details>
+        <details data-itens="uso:${escapeHtml(p.id)}"${abertos.has('uso:' + p.id) ? ' open' : ''}><summary>${icone('avancar')}Peças e IMEIs${com.length ? ` <span class="etiqueta${p.fase === 'entregue' ? '' : ' caminho'}">${com.length} ${p.fase === 'entregue' ? 'com o técnico' : 'a caminho'}</span>` : ''}</summary><ul>${pecas}</ul></details>
         <button type="button" class="btn-sm btn-neutral" data-informar="${escapeHtml(p.id)}">Informar uso</button>
     </div>`;
 }
@@ -128,7 +129,7 @@ function pedidoHtml(p) {
         <div class="acomp-envio">${envioHtml(p)}</div>
         ${usoHtml(p)}
         ${itens.length && !p.pecas?.length ? `<details data-itens="${escapeHtml(p.id)}"${abertos.has(p.id) ? ' open' : ''}>
-            <summary>Itens (${total})</summary>
+            <summary>${icone('avancar')}Itens (${total})</summary>
             <ul>${itens.map(i => `<li><b>${escapeHtml(i.qty)}×</b> ${escapeHtml(i.desc)}</li>`).join('')}</ul>
         </details>` : ''}
     </article>`;
@@ -166,7 +167,7 @@ function mostrarAbas() {
     if (!temUso) aba = 'pedidos';
     $('acomp_abas').style.display = temUso ? '' : 'none';
     $('acomp_abas').innerHTML = [['pedidos', 'Pedidos'], ['uso', `Informar uso <b>${totalComTecnicos(recentes)}</b>`]].map(([k, rotulo]) =>
-        `<button type="button" class="sub-tab${aba === k ? ' active' : ''}" aria-pressed="${aba === k}" data-aba="${k}">${rotulo}</button>`).join('');
+        `<button type="button" aria-pressed="${aba === k}" data-aba="${k}">${rotulo}</button>`).join('');
     $('acomp_pedidos').style.display = aba === 'pedidos' ? '' : 'none';
     $('acomp_uso').style.display = aba === 'uso' ? '' : 'none';
 }
@@ -249,6 +250,8 @@ export function iniciarAcompanhamento() {
             const id = e.target.dataset?.itens;
             if (id) e.target.open ? abertos.add(id) : abertos.delete(id);
         }, true);
+        tela.querySelectorAll('.campo-busca').forEach(el => el.insertAdjacentHTML('afterbegin', icone('busca')));
+        $('acomp_atualizar').insertAdjacentHTML('afterbegin', icone('atualizar'));
         iniciarUso(uso);
         $('acomp_busca').addEventListener('input', aoDigitar);
         $('acomp_atualizar').addEventListener('click', atualizarAcompanhamento);

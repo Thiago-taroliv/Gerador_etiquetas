@@ -6,6 +6,7 @@ import { abrirModal } from './envioView.js';
 import { confirmar } from './dialogo.js';
 import { hojeInput, problemaData, dataBR } from './datas.js';
 import { toast } from './toast.js';
+import { icone } from './icones.js';
 
 const CHAVE_RESPONSAVEL = 'informe_responsavel';
 
@@ -27,9 +28,10 @@ export const nomePeca = p => {
 };
 
 // IMEI em destaque, com o final (o que as pessoas falam e digitam) maior
+// Os grupos são separados só no visual: ao copiar, o IMEI sai inteiro, sem espaços
 export const imeiHtml = imei => imei
-    ? `<span class="uso-imei">${escapeHtml(imei.slice(0, -4))} <b>${escapeHtml(imei.slice(-4))}</b></span>`
-    : '<span class="uso-imei"><b>Sem IMEI registrado</b></span>';
+    ? `<span class="uso-imei">${(imei.slice(0, -4).match(/.{1,4}/g) || []).map(x => `<span>${escapeHtml(x)}</span>`).join('')}<b>${escapeHtml(imei.slice(-4))}</b></span>`
+    : '<span class="uso-imei">Sem IMEI registrado</span>';
 
 export function textoResposta(item, peca) {
     if (peca?.tipo === 'quantidade') {
@@ -82,6 +84,8 @@ async function excluir(id) {
 }
 
 function avisarSalvo(texto, desfazer, env) {
+    // Só o último fica na tela; os anteriores ainda podem ser apagados em "Já informados"
+    document.querySelectorAll('.toast-success').forEach(t => t.remove());
     toast(texto, 'success', 8000, { label: 'Desfazer', onClick: async () => { await desfazer(); await env.aoMudar(); } });
 }
 
@@ -148,11 +152,14 @@ function janela() {
                     try { await fn(el); } finally { delete card.dataset.salvando; }
                 })));
             card.addEventListener('input', () => { const er = card.querySelector('.uso-erro'); if (er) er.textContent = ''; });
-            card.querySelector('input:not([type=date]), .uso-principal')?.focus();
+            card.querySelector('input:not([type=date]), .uso-opcao')?.focus();
         },
         erro(texto) { card.querySelector('.uso-erro').textContent = texto; }
     };
 }
+// Opção grande de resposta: ícone, nome e uma linha explicando
+const opcao = (chave, simbolo, classe, nome, explica = '') => `<button type="button" class="uso-opcao" data-r="${chave}"><span class="uso-simbolo ${classe}">${icone(simbolo)}</span>
+    <span>${nome}${explica ? `<small>${explica}</small>` : ''}</span>${icone('avancar')}</button>`;
 const ERRO = '<div class="uso-erro" role="alert"></div>';
 
 // Pergunta o responsável só quando ainda não há um; depois fica lembrado neste computador
@@ -164,8 +171,8 @@ function comResponsavel(j, env, continuar) {
         return continuar();
     };
     const nomes = env.responsaveis || [];
-    j.mostrar('<strong>Quem é o responsável Ranor?</strong>', `<div class="small">Pergunto só desta vez. Depois dá para mudar em "alterar".</div>`
-        + (nomes.length ? nomes.map(n => `<button type="button" class="btn-neutral uso-botao" data-nome="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join('')
+    j.mostrar('<strong>Quem é o responsável Ranor?</strong>', `<p class="small">Pergunto só desta vez. Depois dá para mudar em "Alterar".</p>`
+        + (nomes.length ? nomes.map(n => `<button type="button" class="uso-opcao" data-nome="${escapeHtml(n)}"><span class="uso-simbolo">${icone('pessoa')}</span><span>${escapeHtml(n)}</span></button>`).join('')
             : `<form><label>Nome<input type="text" id="uso_resp" autocomplete="off"></label>${ERRO}<button class="uso-botao">Continuar</button></form>`), {
         '[data-nome]': el => escolher(el.dataset.nome),
         form: () => { const n = j.card.querySelector('#uso_resp').value.trim(); return n ? escolher(n) : j.erro('Digite o nome.'); }
@@ -190,10 +197,10 @@ export function perguntarEquipamento(pedido, peca, env, resposta = null) {
 
     function oQueAconteceu() {
         j.mostrar(topo, `<h3>O que aconteceu?</h3>
-            <button type="button" class="uso-botao uso-principal" data-r="instalou">Instalou</button>
-            <button type="button" class="btn-neutral uso-botao" data-r="devolver">Vai devolver</button>
-            <button type="button" class="link-btn" data-r="outra">Outra situação</button>
-            <button type="button" class="link-btn" data-r="obs">${obs ? 'Mudar observação' : '+ observação'}</button>
+            ${opcao('instalou', 'certo', 'instalou', 'Instalou', 'Ficou no lugar, funcionando')}
+            ${opcao('devolver', 'devolver', 'volta', 'Vai devolver', 'Não usou e volta para a Ranor')}
+            ${opcao('outra', 'alerta', 'outra', 'Outra situação', 'Perdido, com o cliente, danificado...')}
+            <button type="button" class="botao-texto" data-r="obs">${obs ? 'Mudar observação' : '+ Observação'}</button>
             ${obs ? `<div class="small">Obs.: ${escapeHtml(obs)}</div>` : ''}`, {
             '[data-r=instalou]': tirouOutro,
             '[data-r=devolver]': () => responder('devolver'),
@@ -205,8 +212,8 @@ export function perguntarEquipamento(pedido, peca, env, resposta = null) {
         j.mostrar(topo, `<h3>Tirou outro do lugar?</h3>
             <form><label>IMEI do que foi tirado<input type="text" id="uso_removido" autocomplete="off" placeholder="Digite ou bipe" value="${escapeHtml(resposta?.item.imei_removido)}"></label>
                 ${ERRO}<button class="uso-botao">Salvar</button></form>
-            <button type="button" class="btn-neutral uso-botao" data-r="nao">Não tirou nenhum</button>
-            <button type="button" class="link-btn" data-r="ilegivel">Tirou, mas não dá para ler o IMEI</button>`, {
+            ${opcao('nao', 'certo', '', 'Não tirou nenhum', 'Era uma instalação nova')}
+            <button type="button" class="botao-texto" data-r="ilegivel">Tirou, mas não dá para ler o IMEI</button>`, {
             form: () => {
                 const imei = j.card.querySelector('#uso_removido').value.replace(/\s/g, '');
                 if (!imei) return j.erro('Digite o IMEI, ou toque em "Não tirou nenhum".');
@@ -247,8 +254,8 @@ export function perguntarSobras(pedidos, env) {
         .map(peca => ({ pedido, peca, max: peca.falta + ficaram(pedido, peca.chave), devolver: 0, removida: 0 })));
     const j = janela();
     const passo = (i, campo, rotulo, max) => max ? `<div class="uso-passo"><span>${rotulo}</span><div>
-        <button type="button" class="btn-neutral" data-passo="${i},${campo},-1" aria-label="Menos">−</button><output id="uso_${campo}_${i}">0</output>
-        <button type="button" class="btn-neutral" data-passo="${i},${campo},1" aria-label="Mais">+</button></div></div>` : '';
+        <button type="button" data-passo="${i},${campo},-1" aria-label="Menos">${icone('menos')}</button><output id="uso_${campo}_${i}">0</output>
+        <button type="button" data-passo="${i},${campo},1" aria-label="Mais">${icone('mais')}</button></div></div>` : '';
     j.mostrar('<strong>O que vai voltar?</strong><div class="visao-sub">Só o que sobrou ou foi tirado. O resto conta como usado.</div>', `
         ${linhas.map((l, i) => `<div class="uso-peca"><b>${escapeHtml(l.peca.descricao)}</b> <span class="small">${escapeHtml([l.pedido.referencia, `enviadas: ${l.peca.qtd}`].filter(Boolean).join(' · '))}</span>
             ${passo(i, 'devolver', 'Sobrou, vai voltar', l.max)}${passo(i, 'removida', 'Peça antiga tirada', 999)}</div>`).join('')}
