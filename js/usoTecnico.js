@@ -1,0 +1,180 @@
+// Aba "Informar uso" da tela de acompanhamento: acha o equipamento pelo IMEI, pela OS ou pelo técnico e pergunta o que aconteceu.
+import { $, escapeHtml } from './config.js';
+import { dataBR } from './datas.js';
+import {
+    atendimento, equipamentosComTecnico, respostasDo, perguntarEquipamento, perguntarSobras, responderVarios,
+    alterarAtendimento, apagarResposta, nomePeca, imeiHtml, textoResposta, textoBaixa
+} from './informe.js';
+
+const DIA = 864e5;
+const norm = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const SEM_NOME = 'Sem destinatário';
+
+let env = null;       // { pedidos(), responsaveis, prazo, aoMudar }
+let tecnico = null;   // chave (nome normalizado) do técnico aberto
+let marcados = null;  // Set de "pedido|peça" enquanto marca várias
+
+const chaveTecnico = p => norm(p.destinatario) || norm(SEM_NOME);
+const idDe = a => `${a.pedido.id}|${a.peca.chave}`;
+const pedidosDoControle = () => env.pedidos().filter(p => p.pecas);
+
+// Equipamentos com o técnico, os parados há mais tempo primeiro; os que ainda estão a caminho, no fim
+function equipamentos(pedidos) {
+    return pedidos.flatMap(pedido => equipamentosComTecnico(pedido).map(peca => ({
+        pedido, peca,
+        dias: pedido.fase === 'entregue' ? Math.max(0, Math.floor((Date.now() - new Date(pedido.entregue_em || pedido.fase_em)) / DIA)) : null
+    }))).sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
+}
+export const totalComTecnicos = pedidos => equipamentos(pedidos.filter(p => p.pecas)).filter(e => e.dias !== null).length;
+
+function tempo(dias) {
+    if (dias === null) return '<span class="uso-dias">a caminho</span>';
+    const velho = dias > env.prazo;
+    return `<span class="uso-dias${velho ? ' texto-alerta' : ''}">${dias === 0 ? 'chegou hoje' : `${velho ? 'parado ' : ''}há ${dias} dia${dias === 1 ? '' : 's'}`}</span>`;
+}
+
+function equipamentoHtml(e, comTecnico) {
+    const marcado = marcados?.has(idDe(e));
+    return `<li><button type="button" class="uso-linha" data-equip="${escapeHtml(idDe(e))}"${marcados ? ` aria-pressed="${marcado}"` : ''}>
+        ${marcados ? `<span class="uso-marca">${marcado ? '✓' : ''}</span>` : ''}
+        <span class="uso-dados">${imeiHtml(e.peca.imei)}<span>${escapeHtml([nomePeca(e.peca), e.pedido.referencia, comTecnico && e.pedido.destinatario].filter(Boolean).join(' · '))}</span></span>
+        ${tempo(e.dias)}</button></li>`;
+}
+
+function respostaHtml(r, comTecnico) {
+    const { item, informe, peca, pedido } = r;
+    const acoes = item.baixa_qtd ? '' : `<div class="btn-group">
+        ${peca.tipo === 'quantidade' ? '' : `<button type="button" class="btn-sm btn-neutral" data-mudar="${item.id}">Mudar</button>`}
+        <button type="button" class="btn-sm btn-neutral" data-apagar="${item.id}">Apagar</button></div>`;
+    return `<li class="uso-feito"><div>${peca.tipo === 'quantidade' ? `<b>${escapeHtml(peca.descricao)}</b>` : imeiHtml(peca.imei)}
+        <div>${peca.tipo === 'quantidade' ? '' : `${escapeHtml(nomePeca(peca))}: `}${escapeHtml(textoResposta(item, peca))}</div>
+        <div class="small">${escapeHtml([dataBR(informe.data_atendimento), informe.unidade, informe.referencia || pedido.referencia, comTecnico && informe.tecnico, `Responsável: ${informe.responsavel}`].filter(Boolean).join(' · '))}</div>
+        ${item.obs ? `<div class="small">Obs.: ${escapeHtml(item.obs)}</div>` : ''}
+        ${item.baixa_qtd ? `<div><span class="data-selo ok">✓ ${escapeHtml(textoBaixa(item))}</span></div>` : ''}</div>${acoes}</li>`;
+}
+
+const lista = (itens, vazio) => itens.length ? `<ul class="uso-lista">${itens.join('')}</ul>` : `<div class="empty-state">${vazio}</div>`;
+
+// Números: IMEI ou OS. Letras: técnico ou unidade.
+function busca() {
+    const texto = $('uso_busca').value.trim();
+    return { texto, numero: /^[\d\s.-]+$/.test(texto) ? texto.replace(/\D/g, '') : '' };
+}
+const combina = (e, q) => (e.peca.imei || '').includes(q) || String(e.pedido.referencia || '').replace(/\D/g, '').includes(q);
+// O final do IMEI é o que as pessoas digitam: vem primeiro
+const achados = q => equipamentos(pedidosDoControle()).filter(e => combina(e, q))
+    .sort((a, b) => (b.peca.imei || '').endsWith(q) - (a.peca.imei || '').endsWith(q));
+
+function tecnicos(filtro) {
+    const mapa = new Map();
+    pedidosDoControle().forEach(p => {
+        const k = chaveTecnico(p);
+        if (!mapa.has(k)) mapa.set(k, { chave: k, nome: (p.destinatario || '').trim() || SEM_NOME, pedidos: [] });
+        mapa.get(k).pedidos.push(p);
+    });
+    return [...mapa.values()].filter(t => !filtro || norm([t.nome, ...t.pedidos.map(p => p.unidade)].join(' ')).includes(filtro))
+        .map(t => { const eq = equipamentos(t.pedidos); return { ...t, n: eq.filter(e => e.dias !== null).length, caminho: eq.filter(e => e.dias === null).length, dias: eq[0]?.dias ?? null }; })
+        .sort((a, b) => (b.n > 0) - (a.n > 0) || (b.dias ?? -1) - (a.dias ?? -1) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+function linhaAtendimento() {
+    const partes = [`Atendimento: ${atendimento.data ? `<b class="texto-alerta">${dataBR(atendimento.data)}</b>` : 'hoje'}`,
+        atendimento.unidade && escapeHtml(atendimento.unidade), atendimento.referencia && `OS ${escapeHtml(atendimento.referencia)}`,
+        atendimento.responsavel && `Responsável: ${escapeHtml(atendimento.responsavel)}`].filter(Boolean);
+    return `<div class="uso-atendimento">${partes.join(' · ')} <button type="button" class="link-btn" data-alterar>alterar</button></div>`;
+}
+
+export function desenharUso() {
+    if (!env) return;
+    const { texto, numero } = busca();
+    const el = $('uso_corpo');
+    let html;
+    if (numero) {
+        const abertos = achados(numero);
+        const feitos = pedidosDoControle().flatMap(respostasDo).filter(r => r.peca.tipo !== 'quantidade' && ((r.peca.imei || '').includes(numero) || (r.item.imei_removido || '').includes(numero)));
+        html = linhaAtendimento() + lista(abertos.map(e => equipamentoHtml(e, true)), feitos.length ? 'Nenhum em aberto com esse número.' : 'Nenhum equipamento com esse número.')
+            + (feitos.length ? `<h3>Já informados</h3>${lista(feitos.map(r => respostaHtml(r, true)))}` : '');
+    } else if (texto || !tecnico) {
+        html = lista(tecnicos(norm(texto)).map(t => `<li><button type="button" class="uso-linha" data-tecnico="${escapeHtml(t.chave)}">
+            <span class="uso-dados"><b class="uso-nome">${escapeHtml(t.nome)}</b><span>${[t.n ? `${t.n} com ele` : !t.caminho && 'nada pendente', t.caminho && `${t.caminho} a caminho`].filter(Boolean).join(' · ')}</span></span>
+            ${t.n ? tempo(t.dias) : ''}</button></li>`), texto ? 'Nenhum técnico com esse nome.' : 'Nenhum pedido para informar ainda.');
+    } else {
+        const pedidos = pedidosDoControle().filter(p => chaveTecnico(p) === tecnico);
+        const eq = equipamentos(pedidos);
+        const feitos = pedidos.flatMap(respostasDo).sort((a, b) => b.informe.data_atendimento.localeCompare(a.informe.data_atendimento) || b.item.id - a.item.id);
+        const caminho = eq.filter(e => e.dias === null).length;
+        html = `<div class="uso-topo"><button type="button" class="link-btn" data-voltar>← Técnicos</button><h2>${escapeHtml((pedidos[0]?.destinatario || '').trim() || SEM_NOME)}</h2></div>
+            ${linhaAtendimento()}
+            <div class="uso-topo"><h3>Com o técnico: ${eq.length - caminho}${caminho ? ` · a caminho: ${caminho}` : ''}</h3>
+                ${eq.length > 1 ? `<button type="button" class="link-btn" data-varias>${marcados ? 'Cancelar' : 'Marcar várias'}</button>` : ''}</div>
+            ${lista(eq.map(e => equipamentoHtml(e, false)), 'Tudo informado. Nenhum equipamento com este técnico.')}
+            ${marcados ? `<div class="uso-barra"><button type="button" data-lote="devolver"${marcados.size ? '' : ' disabled'}>Vão devolver (${marcados.size})</button>
+                <button type="button" class="btn-neutral" data-lote="instalado"${marcados.size ? '' : ' disabled'}>Instalou, sem tirar outro (${marcados.size})</button></div>` : ''}
+            ${!marcados && pedidos.some(p => p.pecas.some(x => x.tipo === 'quantidade')) ? `<button type="button" class="btn-neutral uso-sobras" data-sobras>Sobrou ou vai voltar alguma peça?
+                <small>Chicote, suporte e outras sem IMEI. Só avise se sobrou; o resto conta como usado.</small></button>` : ''}
+            ${feitos.length ? `<details class="uso-feitos"${el.querySelector('.uso-feitos')?.open ? ' open' : ''}><summary>Já informados (${feitos.length})</summary>${lista(feitos.map(r => respostaHtml(r, false)))}</details>` : ''}`;
+    }
+    el.innerHTML = html;
+}
+
+// Abre a aba já no técnico deste pedido
+export function abrirTecnicoDo(pedido) {
+    tecnico = chaveTecnico(pedido);
+    limparAtendimento();
+    $('uso_busca').value = '';
+    desenharUso();
+}
+
+// Unidade e OS são de um atendimento: não passam para outro técnico. Data e responsável continuam.
+function limparAtendimento() {
+    marcados = null;
+    atendimento.unidade = '';
+    atendimento.referencia = '';
+}
+
+function aoClicar(e) {
+    const el = seletor => e.target.closest(seletor);
+    const achar = id => equipamentos(pedidosDoControle()).find(x => idDe(x) === id);
+    const resposta = id => pedidosDoControle().flatMap(respostasDo).find(r => String(r.item.id) === id);
+    let b;
+    if ((b = el('[data-tecnico]'))) { tecnico = b.dataset.tecnico; limparAtendimento(); $('uso_busca').value = ''; desenharUso(); window.scrollTo(0, 0); }
+    else if (el('[data-voltar]')) { tecnico = null; limparAtendimento(); desenharUso(); }
+    else if ((b = el('[data-equip]'))) {
+        const id = b.dataset.equip;
+        if (marcados) { marcados.has(id) ? marcados.delete(id) : marcados.add(id); desenharUso(); return; }
+        const x = achar(id);
+        if (x) perguntarEquipamento(x.pedido, x.peca, env);
+    }
+    else if (el('[data-varias]')) { marcados = marcados ? null : new Set(); desenharUso(); }
+    else if ((b = el('[data-lote]'))) responderVarios([...marcados].map(achar).filter(Boolean), b.dataset.lote, env, () => { marcados = null; desenharUso(); });
+    else if (el('[data-sobras]')) perguntarSobras(pedidosDoControle().filter(p => chaveTecnico(p) === tecnico), env);
+    else if (el('[data-alterar]')) {
+        const dele = pedidosDoControle().filter(p => chaveTecnico(p) === tecnico);
+        alterarAtendimento([...new Set(dele.flatMap(p => p.pecas.map(x => x.unidade)).filter(Boolean))], env, desenharUso);
+    }
+    else if ((b = el('[data-mudar]'))) { const r = resposta(b.dataset.mudar); if (r) perguntarEquipamento(r.pedido, r.peca, env, r); }
+    else if ((b = el('[data-apagar]'))) { const r = resposta(b.dataset.apagar); if (r) apagarResposta(r, env); }
+}
+
+export function iniciarUso(opcoes) {
+    const novo = !env;
+    env = opcoes;
+    if (!novo) return;
+    $('uso_corpo').addEventListener('click', aoClicar);
+    $('uso_busca').addEventListener('input', () => { marcados = null; desenharUso(); });
+    // Leitor de código de barras termina com Enter: um só resultado já abre a pergunta
+    $('uso_busca').addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const { texto, numero } = busca();
+        if (numero) {
+            const l = achados(numero);
+            const exatos = l.filter(x => (x.peca.imei || '').endsWith(numero));
+            const unico = exatos.length === 1 ? exatos[0] : l.length === 1 ? l[0] : null;
+            if (unico) perguntarEquipamento(unico.pedido, unico.peca, env);
+        } else if (texto) {
+            const l = tecnicos(norm(texto));
+            if (l.length === 1) abrirTecnicoDo(l[0].pedidos[0]);
+        }
+    });
+}

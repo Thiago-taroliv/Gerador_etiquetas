@@ -1,5 +1,5 @@
 // Tela do perfil "visualizador", quem acompanha o técnico: o estágio de cada pedido e, nos que já saíram, o informe
-// de uso e retorno das peças (js/informe.js), única coisa que este perfil grava.
+// de uso e retorno das peças (aba "Informar uso", js/usoTecnico.js), única coisa que este perfil grava.
 // Os dados vêm da função acompanhamento_tecnico (sql/informes.sql); as tabelas são bloqueadas para este perfil no banco.
 import { supabaseClient, $, escapeHtml } from './config.js';
 import { FASES, rotuloFase, ordemFase } from './db.js';
@@ -7,7 +7,8 @@ import { semEnvio, entregaDe, rotuloEntrega, iconeEntrega } from './entrega.js';
 import { PADROES, siteRastreio, urlRastreio } from './configuracoes.js';
 import { dataBR } from './datas.js';
 import { toast } from './toast.js';
-import { abrirInforme, excluirInforme, nomePeca, textoResposta, textoBaixa } from './informe.js';
+import { equipamentosComTecnico, respostasDo, nomePeca, imeiHtml, textoResposta, textoBaixa } from './informe.js';
+import { iniciarUso, desenharUso, abrirTecnicoDo, totalComTecnicos } from './usoTecnico.js';
 
 const POR_VEZ = 40;
 const ATUALIZAR_MS = 60000;
@@ -17,7 +18,9 @@ const ETAPAS = FASES.filter(f => f.chave !== 'rascunho');
 let recentes = [];       // em andamento + encerrados há pouco
 let encontrados = [];    // trazidos pela busca no banco (qualquer data)
 let sites = null;
-let responsaveis = [];
+let aba = 'pedidos';     // 'pedidos' (estágio) | 'uso' (informar uso)
+// O que a aba "Informar uso" precisa daqui
+const uso = { pedidos: () => recentes, responsaveis: [], prazo: PADROES.retorno_prazo_dias, aoMudar: () => recarregarTudo() };
 let fase = '';           // '' = todas
 let limite = POR_VEZ;
 let atualizadoEm = null;
@@ -38,7 +41,8 @@ async function buscarNoBanco(busca) {
         return null;
     }
     sites = data.sites || PADROES.rastreio_links;
-    responsaveis = data.responsaveis || [];
+    uso.responsaveis = data.responsaveis || [];
+    uso.prazo = data.prazo || PADROES.retorno_prazo_dias;
     return data.pedidos;
 }
 
@@ -50,6 +54,8 @@ export async function atualizarAcompanhamento() {
     }
     $('acomp_atualizado').textContent = (lista ? '' : 'Não foi possível atualizar. ')
         + (atualizadoEm ? `Atualizado às ${atualizadoEm.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : '');
+    mostrarAbas();
+    if (aba === 'uso') desenharUso();
     if (atualizadoEm) render();
     else $('acomp_lista').innerHTML = '<div class="empty-state">Não foi possível carregar os pedidos. Clique em Atualizar.</div>';
 }
@@ -89,41 +95,21 @@ function envioHtml(p) {
         + (site ? `<button type="button" class="btn-sm btn-neutral" data-rastrear="${escapeHtml(p.id)}">Rastrear</button>` : '');
 }
 
-// "Falta informar" só cobra o que já foi entregue: em trânsito o técnico ainda não tem as peças
-const faltaInformar = p => p.fase === 'entregue' && p.falta > 0;
-
-// Peças com IMEI, o que já foi respondido e os informes. Só nos pedidos que entram no controle (p.pecas).
+// Peças com IMEI e o que já foi respondido. Só nos pedidos que entram no controle (p.pecas).
 function usoHtml(p) {
     if (!p.pecas?.length) return '';
-    const respostas = p.informes.flatMap(f => f.itens);
-    const comTecnico = respostas.some(i => i.situacao === 'ficou');
-    const aberto = chave => abertos.has(chave + p.id) ? ' open' : '';
+    const respostas = respostasDo(p);
+    const com = equipamentosComTecnico(p);
     const pecas = p.pecas.map(x => {
-        const partes = respostas.filter(i => i.chave === x.chave).map(i => textoResposta(i, x) + (i.baixa_qtd ? ` (${textoBaixa(i)})` : ''));
+        const partes = respostas.filter(r => r.peca.chave === x.chave).map(r => textoResposta(r.item, x) + (r.item.baixa_qtd ? ` (${textoBaixa(r.item)})` : ''));
         if (x.recebido_antes) partes.push('recebido na Ranor');
-        if (x.falta) partes.push(x.tipo === 'quantidade' ? `falta informar ${x.falta}` : 'falta informar');
-        return `<li>${x.tipo === 'quantidade' ? `<b>${x.qtd}×</b> ` : ''}${escapeHtml(nomePeca(x))}
-            ${x.imei ? `<span class="visao-num">${escapeHtml(x.imei)}</span>` : ''}
-            <div class="small">${escapeHtml(partes.join(' · '))}</div></li>`;
-    }).join('');
-    const informes = p.informes.map(f => {
-        const travado = f.itens.some(i => i.baixa_qtd);
-        const obs = [...new Set(f.itens.map(i => i.obs).filter(Boolean)), f.obs].filter(Boolean);
-        return `<li><b>${dataBR(f.data_atendimento)}</b> · ${escapeHtml(f.tecnico)} · ${escapeHtml(f.unidade)}
-            <div class="small">Responsável: ${escapeHtml(f.responsavel)}${f.referencia ? ` · OS/ticket ${escapeHtml(f.referencia)}` : ''}</div>
-            ${obs.map(o => `<div class="small">Obs.: ${escapeHtml(o)}</div>`).join('')}
-            ${f.itens.length ? `<button type="button" class="link-btn" data-corrigir="${f.id}" data-pedido="${escapeHtml(p.id)}">Corrigir</button>
-                ${travado ? '' : `<button type="button" class="link-btn" data-excluir="${f.id}" data-pedido="${escapeHtml(p.id)}">Excluir</button>`}`
-                : '<div class="small">Itens respondidos depois, em outro informe.</div>'}</li>`;
+        if (com.includes(x)) partes.push(p.fase === 'entregue' ? 'com o técnico' : 'a caminho');
+        return `<li>${x.tipo === 'quantidade' ? `<b>${x.qtd}× ${escapeHtml(x.descricao)}</b>` : `${imeiHtml(x.imei)}<div>${escapeHtml(nomePeca(x))}</div>`}
+            ${partes.length ? `<div class="small">${escapeHtml(partes.join(' · '))}</div>` : ''}</li>`;
     }).join('');
     return `<div class="acomp-uso">
-        <div class="acomp-uso-topo">
-            <span class="data-selo ${p.falta ? 'pendente' : 'ok'}">${p.falta ? `falta informar ${p.falta} ${p.falta === 1 ? 'item' : 'itens'}` : '✓ tudo informado'}</span>
-            ${comTecnico ? '<span class="data-selo pendente">há itens com o técnico</span>' : ''}
-            ${p.falta || comTecnico ? `<button type="button" class="btn-sm" data-informar="${escapeHtml(p.id)}">Informar uso e retorno</button>` : ''}
-        </div>
-        <details data-itens="uso:${escapeHtml(p.id)}"${aberto('uso:')}><summary>Peças enviadas e IMEIs</summary><ul>${pecas}</ul></details>
-        ${informes ? `<details data-itens="inf:${escapeHtml(p.id)}"${aberto('inf:')}><summary>Informes (${p.informes.length})</summary><ul>${informes}</ul></details>` : ''}
+        <details data-itens="uso:${escapeHtml(p.id)}"${abertos.has('uso:' + p.id) ? ' open' : ''}><summary>Peças e IMEIs${com.length ? ` (${com.length} ${p.fase === 'entregue' ? 'com o técnico' : 'a caminho'})` : ''}</summary><ul>${pecas}</ul></details>
+        <button type="button" class="btn-sm btn-neutral" data-informar="${escapeHtml(p.id)}">Informar uso</button>
     </div>`;
 }
 
@@ -157,16 +143,32 @@ function render() {
     const botao = (chave, rotulo, n) =>
         `<button type="button" data-fase="${chave}" class="acomp-filtro${fase === chave ? ' ativo' : ''}" aria-pressed="${fase === chave}">${rotulo} <b>${n}</b></button>`;
     const contar = chave => todos.filter(p => p.fase === chave).length;
-    const pendentes = todos.filter(faltaInformar);
     $('acomp_fases').innerHTML = botao('', 'Todos', todos.length)
-        + (pendentes.length || fase === 'informar' ? botao('informar', 'Falta informar', pendentes.length) : '')
         + ETAPAS.map(e => botao(e.chave, e.rotulo, contar(e.chave))).join('')
         + (contar('cancelado') || fase === 'cancelado' ? botao('cancelado', 'Cancelado', contar('cancelado')) : '');
 
-    const lista = fase === 'informar' ? pendentes : fase ? todos.filter(p => p.fase === fase) : todos;
+    const lista = fase ? todos.filter(p => p.fase === fase) : todos;
     $('acomp_lista').innerHTML = lista.slice(0, limite).map(pedidoHtml).join('')
         + (lista.length > limite ? `<button type="button" class="btn-outline" data-mais>Ver mais (${lista.length - limite})</button>` : '')
         || '<div class="empty-state">Nenhum pedido encontrado.</div>';
+}
+
+// Abas: estágio dos pedidos e informar uso. Sem o sql/informes.sql não há peças: só a primeira.
+function mudarAba(nova) {
+    aba = nova;
+    mostrarAbas();
+    window.scrollTo(0, 0);
+    if (aba === 'uso') desenharUso();
+}
+
+function mostrarAbas() {
+    const temUso = recentes.some(p => p.pecas);
+    if (!temUso) aba = 'pedidos';
+    $('acomp_abas').style.display = temUso ? '' : 'none';
+    $('acomp_abas').innerHTML = [['pedidos', 'Pedidos'], ['uso', `Informar uso <b>${totalComTecnicos(recentes)}</b>`]].map(([k, rotulo]) =>
+        `<button type="button" class="sub-tab${aba === k ? ' active' : ''}" aria-pressed="${aba === k}" data-aba="${k}">${rotulo}</button>`).join('');
+    $('acomp_pedidos').style.display = aba === 'pedidos' ? '' : 'none';
+    $('acomp_uso').style.display = aba === 'uso' ? '' : 'none';
 }
 
 // Filtra na hora o que já está na tela e, com 3 letras ou mais, procura também nos pedidos antigos
@@ -204,6 +206,8 @@ async function copiar(texto) {
 }
 
 async function aoClicar(e) {
+    const abaClicada = e.target.closest('[data-aba]');
+    if (abaClicada) { mudarAba(abaClicada.dataset.aba); return; }
     const filtro = e.target.closest('[data-fase]');
     if (filtro) { fase = filtro.dataset.fase; limite = POR_VEZ; render(); return; }
     if (e.target.closest('[data-mais]')) { limite += POR_VEZ; render(); return; }
@@ -213,18 +217,10 @@ async function aoClicar(e) {
         else toast('Não foi possível copiar o código.', 'error');
         return;
     }
-    const acharPedido = id => [...encontrados, ...recentes].find(x => x.id === id);
-    const informar = e.target.closest('[data-informar], [data-corrigir]');
+    const informar = e.target.closest('[data-informar]');
     if (informar) {
-        const { corrigir, pedido, informar: id } = informar.dataset;
-        const p = acharPedido(pedido || id);
-        if (p) abrirInforme(p, { informeId: corrigir ? Number(corrigir) : null, responsaveis, aoSalvar: recarregarTudo });
-        return;
-    }
-    const excluir = e.target.closest('[data-excluir]');
-    if (excluir) {
-        const f = acharPedido(excluir.dataset.pedido)?.informes.find(x => x.id === Number(excluir.dataset.excluir));
-        if (f && await excluirInforme(f)) recarregarTudo();
+        const p = [...encontrados, ...recentes].find(x => x.id === informar.dataset.informar);
+        if (p) { mudarAba('uso'); abrirTecnicoDo(p); }
         return;
     }
     const rastrear = e.target.closest('[data-rastrear]');
@@ -253,6 +249,7 @@ export function iniciarAcompanhamento() {
             const id = e.target.dataset?.itens;
             if (id) e.target.open ? abertos.add(id) : abertos.delete(id);
         }, true);
+        iniciarUso(uso);
         $('acomp_busca').addEventListener('input', aoDigitar);
         $('acomp_atualizar').addEventListener('click', atualizarAcompanhamento);
         // Sem leitura das tabelas não há tempo real: atualiza a cada minuto com a aba à vista, e ao voltar para ela

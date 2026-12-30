@@ -1,23 +1,17 @@
-// Informe de uso e retorno: o que o técnico fez com cada peça enviada, o que volta e o IMEI do que foi removido.
-// Usado na tela de acompanhamento e no Painel > Retornos. As regras são conferidas no banco (sql/informes.sql).
+// Informe de uso e retorno: o que o técnico fez com cada equipamento enviado. Uma peça por vez, no máximo duas
+// perguntas, e cada resposta é gravada na hora (dá para desfazer). Quem não foi respondido continua com o técnico.
+// Usado na aba "Informar uso" (js/usoTecnico.js) e no Painel > Retornos. As regras são do banco (sql/informes.sql).
 import { supabaseClient, escapeHtml } from './config.js';
 import { abrirModal } from './envioView.js';
 import { confirmar } from './dialogo.js';
 import { hojeInput, problemaData, dataBR } from './datas.js';
 import { toast } from './toast.js';
 
-export const SITUACOES = {
-    trocado: 'Usou no lugar de outro',
-    instalado: 'Usou em instalação nova',
-    usado: 'Usados',
-    devolver: 'Não usou, vai devolver',
-    ficou: 'Não usou, ficou com o técnico',
-    outra: 'Outra situação',
-    removida: 'Peças antigas removidas que vão voltar'
-};
-const DA_UNIDADE = ['trocado', 'instalado', 'devolver', 'ficou', 'outra'];
-const DA_QUANTIDADE = { usado: 'Usados', devolver: 'Vão voltar', ficou: 'Ficaram com o técnico', outra: 'Outra situação', removida: 'Peças antigas que vão voltar' };
 const CHAVE_RESPONSAVEL = 'informe_responsavel';
+
+// Dados do atendimento que valem para as próximas respostas. Vazio: data de hoje, unidade e OS do pedido.
+export const atendimento = { data: '', unidade: '', referencia: '', responsavel: '' };
+try { atendimento.responsavel = localStorage.getItem(CHAVE_RESPONSAVEL) || ''; } catch (e) { /* ignora */ }
 
 // Texto do erro para a pessoa: o que o banco explicou (P0001) ou uma frase geral
 export function textoErro(error, geral) {
@@ -32,11 +26,23 @@ export const nomePeca = p => {
     return p.descricao + parte;
 };
 
-// Frase de uma resposta. Ex.: "3 usados", "Usou no lugar de outro · removido 8612..."
+// IMEI em destaque, com o final (o que as pessoas falam e digitam) maior
+export const imeiHtml = imei => imei
+    ? `<span class="uso-imei">${escapeHtml(imei.slice(0, -4))} <b>${escapeHtml(imei.slice(-4))}</b></span>`
+    : '<span class="uso-imei"><b>Sem IMEI registrado</b></span>';
+
 export function textoResposta(item, peca) {
-    if (peca?.tipo === 'quantidade') return `${DA_QUANTIDADE[item.situacao]}: ${item.qtd}`;
-    const removido = item.situacao === 'trocado' ? ` · removido ${item.imei_removido || 'sem IMEI'}` : '';
-    return SITUACOES[item.situacao] + removido;
+    if (peca?.tipo === 'quantidade') {
+        const um = item.qtd === 1;
+        return `${item.qtd} ${{
+            usado: um ? 'usada' : 'usadas', devolver: um ? 'sobrou e volta' : 'sobraram e voltam', ficou: 'com o técnico',
+            outra: 'em outra situação', removida: um ? 'antiga volta' : 'antigas voltam'
+        }[item.situacao]}`;
+    }
+    return {
+        trocado: `Instalou, volta o ${item.imei_removido || 'antigo (sem IMEI legível)'}`,
+        instalado: 'Instalou, não tirou nenhum', devolver: 'Vai devolver', ficou: 'Com o técnico', outra: 'Outra situação'
+    }[item.situacao] || item.situacao;
 }
 
 // Baixa da Ranor em uma resposta, ou ''
@@ -46,240 +52,246 @@ export function textoBaixa(item) {
     return `${item.situacao === 'outra' ? 'resolvido' : 'recebido na Ranor'}${parte} em ${dataBR(item.baixa_em)}`;
 }
 
-// O que cada peça ainda aceita neste informe: o que falta + o que está com o técnico + o que este informe já respondeu
-function pecasDoFormulario(pedido, informeId) {
-    const respostas = pedido.informes.flatMap(f => f.itens.map(i => ({ ...i, informe: f.id, em: f.data_atendimento })));
-    return pedido.pecas.map(p => {
-        const daPeca = respostas.filter(r => r.chave === p.chave);
-        const minhas = daPeca.filter(r => r.informe === informeId);
-        const abertas = minhas.filter(r => !r.baixa_qtd);
-        const comTecnico = daPeca.filter(r => r.informe !== informeId && r.situacao === 'ficou');
-        const soma = l => l.filter(r => r.situacao !== 'removida').reduce((s, r) => s + r.qtd, 0);
-        return {
-            ...p, abertas,
-            fechadas: minhas.filter(r => r.baixa_qtd),
-            comTecnico: soma(comTecnico),
-            desde: comTecnico[0]?.em,
-            disponivel: p.falta + soma(comTecnico) + soma(abertas)
-        };
-    }).filter(p => p.disponivel > 0 || p.abertas.length || p.fechadas.length);
+// Respostas de um pedido, cada uma com a peça e o informe em que está. "Ficou" não é resposta: segue com o técnico.
+export const respostasDo = pedido => (pedido.informes || []).flatMap(f => f.itens.filter(i => i.situacao !== 'ficou')
+    .map(item => ({ pedido, informe: f, item, peca: pedido.pecas.find(p => p.chave === item.chave) || { chave: item.chave, tipo: 'quantidade', descricao: 'Item' } })));
+
+const ficaram = (pedido, chave) => pedido.informes.flatMap(f => f.itens).filter(i => i.chave === chave && i.situacao === 'ficou').reduce((s, i) => s + i.qtd, 0);
+
+// Equipamentos (rastreador e teclado) ainda sem resposta. Peça sem IMEI não entra: conta como usada até alguém avisar que sobrou.
+export const equipamentosComTecnico = pedido => (pedido.pecas || [])
+    .filter(p => p.tipo !== 'quantidade' && !p.recebido_antes && (p.falta > 0 || ficaram(pedido, p.chave) > 0));
+
+// --- Gravação ---
+const copiarItem = i => ({ chave: i.chave, situacao: i.situacao, qtd: i.qtd, imei_removido: i.imei_removido, obs: i.obs });
+const cabecalhoDe = f => ({ tecnico: f.tecnico, unidade: f.unidade, responsavel: f.responsavel, referencia: f.referencia, data_atendimento: f.data_atendimento, obs: f.obs });
+
+// Devolve o id do informe, ou null (erro já mostrado, ou a pessoa quis corrigir o IMEI)
+async function salvar(pedidoId, informeId, cabecalho, itens, confirmado = false) {
+    const { data, error } = await supabaseClient.rpc('salvar_informe', { pedido: pedidoId, informe: informeId, cabecalho, itens, confirmado });
+    if (error) { toast(textoErro(error, 'Não foi possível salvar. Tente de novo.'), 'error'); return null; }
+    if (!data.avisos) return data.id;
+    const ok = await confirmar({ titulo: 'Confira o IMEI', mensagem: data.avisos.join('\n'), tipo: 'aviso', sim: 'Está certo, salvar', nao: 'Voltar e corrigir' });
+    return ok ? salvar(pedidoId, informeId, cabecalho, itens, true) : null;
 }
 
-const obsHtml = (obs, dica) => `
-    <button type="button" class="link-btn inf-abrir-obs">+ observação</button>
-    <label class="inf-obs">Observação<input type="text" data-c="obs" value="${escapeHtml(obs)}" placeholder="${dica}"></label>`;
-
-function pecaHtml(p) {
-    const obs = p.abertas.find(r => r.obs)?.obs || '';
-    const avisos = [
-        p.comTecnico ? `Com o técnico desde ${dataBR(p.desde)}${p.tipo === 'quantidade' ? `: ${p.comTecnico}` : ''}. Informe aqui se já usou ou vai devolver.` : '',
-        ...p.fechadas.map(r => `✓ ${textoResposta(r, p)} (${textoBaixa(r)}). Não muda mais.`)
-    ].filter(Boolean).map(t => `<div class="small">${escapeHtml(t)}</div>`).join('');
-    const titulo = `<div class="inf-titulo"><b>${escapeHtml(nomePeca(p))}</b>
-        ${p.tipo === 'quantidade' ? `<span class="small">enviados: ${p.qtd}${p.disponivel < p.qtd ? ` · a informar: ${p.disponivel}` : ''}</span>`
-            : `<span class="visao-num">${p.imei ? `IMEI ${escapeHtml(p.imei)}` : 'sem IMEI registrado'}</span>`}
-        ${p.com_chip ? '<span class="small">com chip</span>' : ''}
-        ${p.unidade ? `<span class="small">${escapeHtml(p.unidade)}</span>` : ''}</div>`;
-
-    if (p.tipo === 'quantidade') {
-        const valor = s => p.abertas.filter(r => r.situacao === s).reduce((t, r) => t + r.qtd, 0) || '';
-        return `<div class="inf-peca${obs ? ' com-obs' : ''}" data-chave="${escapeHtml(p.chave)}">${titulo}${avisos}
-            <div class="inf-qtds">${Object.entries(DA_QUANTIDADE).filter(([s]) => p.disponivel > 0 || s === 'removida').map(([s, rotulo]) =>
-                `<label>${rotulo}<input type="number" min="0" ${s === 'removida' ? '' : `max="${p.disponivel}"`} inputmode="numeric" data-q="${s}" value="${valor(s)}" placeholder="0"></label>`).join('')}</div>
-            ${obsHtml(obs, 'O que aconteceu com estas peças')}</div>`;
-    }
-    if (p.disponivel <= 0) return `<div class="inf-peca">${titulo}${avisos}</div>`;
-    const atual = p.abertas[0];
-    const ilegivel = atual?.situacao === 'trocado' && !atual.imei_removido;
-    return `<div class="inf-peca${obs ? ' com-obs' : ''}" data-chave="${escapeHtml(p.chave)}" data-sit="${atual?.situacao || ''}">${titulo}${avisos}
-        <select data-c="situacao" aria-label="O que aconteceu com ${escapeHtml(nomePeca(p))} ${escapeHtml(p.imei)}">
-            <option value="">${p.comTecnico ? 'Continua com o técnico' : 'Ainda não sei'}</option>
-            ${DA_UNIDADE.map(s => `<option value="${s}"${s === atual?.situacao ? ' selected' : ''}>${SITUACOES[s]}</option>`).join('')}
-        </select>
-        <div class="inf-removido">
-            <label>IMEI do equipamento removido<input type="text" data-c="imei_removido" autocomplete="off" value="${escapeHtml(atual?.imei_removido)}" placeholder="Digite ou bipe o número"></label>
-            <label class="inf-check"><input type="checkbox" data-c="ilegivel"${ilegivel ? ' checked' : ''}> Não dá para ler o IMEI</label>
-        </div>
-        ${obsHtml(obs, 'Ex.: ficou com o cliente, perdido, danificado')}</div>`;
+async function excluir(id) {
+    const { error } = await supabaseClient.rpc('excluir_informe', { informe: id });
+    if (error) toast(textoErro(error, 'Não foi possível desfazer.'), 'error');
+    return !error;
 }
 
-// Lê o formulário. { cabecalho, itens, resumo } ou { problema, campo }
-function ler(card, pecas) {
-    const c = nome => card.querySelector(`[data-cab="${nome}"]`);
-    const cabecalho = Object.fromEntries([...card.querySelectorAll('[data-cab]')].map(el => [el.dataset.cab, el.value.trim()]));
-    for (const [nome, rotulo] of [['tecnico', 'o técnico'], ['unidade', 'a unidade'], ['responsavel', 'o responsável da Ranor']]) {
-        if (!cabecalho[nome]) return { problema: `Informe ${rotulo}.`, campo: c(nome) };
-    }
-    const ruim = problemaData(cabecalho.data_atendimento, { rotulo: 'A data do atendimento' });
-    if (ruim) return { problema: ruim, campo: c('data_atendimento') };
-
-    const itens = [], resumo = [];
-    const removidos = new Set();
-    for (const el of card.querySelectorAll('.inf-peca[data-chave]')) {
-        const p = pecas.find(x => x.chave === el.dataset.chave);
-        const nome = `${nomePeca(p)}${p.imei ? ` ${p.imei}` : ''}`;
-        const campoObs = el.querySelector('[data-c="obs"]');
-        const obs = campoObs.value.trim();
-        const doItem = [];
-        const pedirObs = problema => { el.classList.add('com-obs'); return { problema, campo: campoObs }; };
-
-        if (p.tipo === 'quantidade') {
-            let soma = 0;
-            for (const campo of el.querySelectorAll('[data-q]')) {
-                const n = campo.value === '' && !campo.validity.badInput ? 0 : Number(campo.value || NaN);
-                if (!Number.isInteger(n) || n < 0 || n > 999) return { problema: `${nome}: quantidade inválida.`, campo };
-                if (!n) continue;
-                if (campo.dataset.q !== 'removida') soma += n;
-                doItem.push({ chave: p.chave, situacao: campo.dataset.q, qtd: n, obs });
-            }
-            if (soma > p.disponivel) return { problema: `${nome}: a soma dá ${soma}, mas só há ${p.disponivel} para informar.`, campo: el.querySelector('[data-q]') };
-            if (doItem.some(i => i.situacao === 'outra') && !obs) return pedirObs(`${nome}: explique na observação o que aconteceu.`);
-            if (obs && !doItem.length) return { problema: `${nome}: tem observação, mas falta a quantidade.`, campo: el.querySelector('[data-q]') };
-        } else {
-            const situacao = el.querySelector('[data-c="situacao"]').value;
-            if (!situacao) {
-                if (obs) return { problema: `${nome}: tem observação, mas falta escolher o que aconteceu.`, campo: el.querySelector('[data-c="situacao"]') };
-                continue;
-            }
-            const item = { chave: p.chave, situacao, qtd: 1, obs };
-            if (situacao === 'outra' && !obs) return pedirObs(`${nome}: explique na observação o que aconteceu.`);
-            if (situacao === 'trocado') {
-                const campo = el.querySelector('[data-c="imei_removido"]');
-                const imei = campo.value.replace(/\s/g, '');
-                if (el.querySelector('[data-c="ilegivel"]').checked) {
-                    if (!obs) return pedirObs(`${nome}: descreva na observação o equipamento removido, já que o IMEI não dá para ler.`);
-                } else {
-                    if (!imei) return { problema: `${nome}: informe o IMEI do equipamento removido.`, campo };
-                    if (imei === p.imei) return { problema: `${nome}: o IMEI removido é igual ao do equipamento enviado.`, campo };
-                    if (removidos.has(imei)) return { problema: `O IMEI removido ${imei} está em mais de um item.`, campo };
-                    removidos.add(imei);
-                    item.imei_removido = imei;
-                }
-            }
-            doItem.push(item);
-        }
-        itens.push(...doItem);
-        if (doItem.length) resumo.push(`${nome}\n${doItem.map(i => `   ${textoResposta(i, p)}`).join('\n')}${obs ? `\n   Obs.: ${obs}` : ''}`);
-    }
-    if (!itens.length && !pecas.some(p => p.fechadas.length)) return { problema: 'Informe o que aconteceu com pelo menos um item.', campo: card.querySelector('.inf-peca select, .inf-peca input') };
-    return { cabecalho, itens, resumo };
+function avisarSalvo(texto, desfazer, env) {
+    toast(texto, 'success', 8000, { label: 'Desfazer', onClick: async () => { await desfazer(); await env.aoMudar(); } });
 }
 
-// pedido: { id, destinatario, unidade, referencia, pecas, informes }. informeId: corrige um informe existente.
-// aoSalvar: chamada depois de gravar.
-export function abrirInforme(pedido, { informeId = null, responsaveis = [], aoSalvar = () => {} } = {}) {
-    const antigo = pedido.informes.find(f => f.id === informeId);
-    const pecas = pecasDoFormulario(pedido, informeId);
-    if (!pecas.length) { toast('Todos os itens deste pedido já foram informados. Para mudar algo, use "Corrigir" no informe.', 'warning'); return; }
-    const unidades = [...new Set(pecas.map(p => p.unidade).filter(Boolean))];
-    let ultimo = '';
-    try { ultimo = localStorage.getItem(CHAVE_RESPONSAVEL) || ''; } catch (e) { /* ignora */ }
-    const cab = antigo || {
-        tecnico: pedido.destinatario, unidade: unidades.length > 1 ? '' : unidades[0] || pedido.unidade, responsavel: ultimo,
-        referencia: pedido.referencia, data_atendimento: hojeInput(), obs: ''
-    };
-    // Sem lista em Configurações, o nome é digitado. Quem já saiu da lista continua no informe antigo.
-    const nomes = antigo && !responsaveis.includes(antigo.responsavel) ? [...responsaveis, antigo.responsavel] : responsaveis;
-    const texto = (nome, rotulo, extra = '') => `<label>${rotulo}<input type="text" data-cab="${nome}" value="${escapeHtml(cab[nome])}" ${extra}></label>`;
-
-    const modal = abrirModal(`
-        <div class="modal-header visao-topo">
-            <div><strong>${antigo ? 'Corrigir informe' : 'Informar uso e retorno'}</strong>
-                <div class="visao-sub">${escapeHtml([pedido.destinatario, pedido.referencia].filter(Boolean).join(' · '))}</div></div>
-            <button class="modal-close" data-fechar title="Fechar (Esc)">&times;</button>
-        </div>
-        <div class="inf-cabecalho">
-            ${texto('tecnico', 'Técnico')}
-            ${texto('unidade', 'Unidade em que ele está', 'list="inf_unidades"')}
-            <datalist id="inf_unidades">${unidades.map(u => `<option value="${escapeHtml(u)}">`).join('')}</datalist>
-            ${responsaveis.length ? `<label>Responsável Ranor<select data-cab="responsavel"><option value="">Escolha...</option>
-                ${nomes.map(n => `<option${n === cab.responsavel ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select></label>`
-                : texto('responsavel', 'Responsável Ranor')}
-            <label>Data do atendimento<input type="date" data-cab="data_atendimento" max="${hojeInput()}" value="${escapeHtml(cab.data_atendimento)}"></label>
-            ${texto('referencia', 'OS/ticket do atendimento')}
-        </div>
-        <div class="small inf-dica">Responda só o que você já sabe. O resto continua como "falta informar".</div>
-        <div class="inf-pecas">${pecas.map(pecaHtml).join('')}</div>
-        <label>Observação geral (opcional)<textarea rows="2" data-cab="obs" placeholder="Sobre o atendimento como um todo">${escapeHtml(cab.obs)}</textarea></label>
-        <div class="inf-erro" role="alert"></div>
-        <div class="modal-actions">
-            <button type="button" class="btn-neutral" data-fechar>Cancelar</button>
-            <button type="button" data-enviar>Revisar e enviar</button>
-        </div>`, 'visao-card inf-card', async () => !mudou || confirmar({
-            titulo: 'Fechar sem enviar?', mensagem: 'O que você preencheu neste informe será perdido.', tipo: 'aviso', sim: 'Fechar', nao: 'Continuar aqui'
-        }));
-    const card = modal.card;
-    let mudou = false;
-
-    card.addEventListener('input', () => { mudou = true; });
-    card.addEventListener('change', e => {
-        mudou = true;
-        const el = e.target.closest('.inf-peca');
-        if (e.target.dataset.c === 'situacao') {
-            el.dataset.sit = e.target.value;
-            if (e.target.value === 'trocado') el.querySelector('[data-c="imei_removido"]').focus();
-            if (e.target.value === 'outra') el.classList.add('com-obs');
-        }
-        if (e.target.dataset.c === 'ilegivel') {
-            el.querySelector('[data-c="imei_removido"]').disabled = e.target.checked;
-            if (e.target.checked) el.classList.add('com-obs');
-        }
-        if (e.target.dataset.q === 'outra' && Number(e.target.value) > 0) el.classList.add('com-obs');
+// Respostas novas. alvos: [{ pedido, peca }]; itensDe(alvo): os itens a gravar. Um informe por pedido e unidade.
+async function gravarNovas(alvos, itensDe, texto, env) {
+    const grupos = new Map();
+    alvos.forEach(a => {
+        const unidade = atendimento.unidade || a.peca.unidade || a.pedido.unidade || 'Não informada';
+        const k = JSON.stringify([a.pedido.id, unidade]);
+        if (!grupos.has(k)) grupos.set(k, { pedido: a.pedido, unidade, itens: [] });
+        grupos.get(k).itens.push(...itensDe(a));
     });
-    card.querySelectorAll('[data-c="ilegivel"]:checked').forEach(x => { x.closest('.inf-removido').querySelector('[data-c="imei_removido"]').disabled = true; });
-
-    async function enviar() {
-        const erro = card.querySelector('.inf-erro');
-        erro.textContent = '';
-        const r = ler(card, pecas);
-        if (r.problema) { erro.textContent = r.problema; r.campo?.focus(); return; }
-        const ok = await confirmar({
-            titulo: `O atendimento foi em ${dataBR(r.cabecalho.data_atendimento)}?`,
-            mensagem: `Técnico: ${r.cabecalho.tecnico}\nUnidade: ${r.cabecalho.unidade}\nResponsável Ranor: ${r.cabecalho.responsavel}`,
-            detalhe: r.resumo.join('\n\n') || undefined,
-            sim: 'Sim, enviar', nao: 'Voltar'
-        });
-        if (!ok) return;
-        const botao = card.querySelector('[data-enviar]');
-        botao.disabled = true;
-        const gravar = confirmado => supabaseClient.rpc('salvar_informe', {
-            pedido: pedido.id, informe: informeId, cabecalho: r.cabecalho, itens: r.itens, confirmado
-        });
-        let { data, error } = await gravar(false);
-        if (!error && data.avisos) {
-            if (!(await confirmar({ titulo: 'Confira o IMEI removido', mensagem: data.avisos.join('\n'), tipo: 'aviso', sim: 'Está certo, enviar', nao: 'Voltar e corrigir' }))) {
-                botao.disabled = false;
-                return;
-            }
-            ({ data, error } = await gravar(true));
-        }
-        botao.disabled = false;
-        if (error) { erro.textContent = textoErro(error, 'Não foi possível enviar o informe. Tente de novo.'); return; }
-        try { localStorage.setItem(CHAVE_RESPONSAVEL, r.cabecalho.responsavel); } catch (e) { /* ignora */ }
-        modal.fechar();
-        toast(antigo ? 'Informe corrigido.' : 'Informe enviado.');
-        aoSalvar();
+    const feitos = [];
+    for (const g of grupos.values()) {
+        const id = await salvar(g.pedido.id, null, {
+            tecnico: (g.pedido.destinatario || '').trim() || 'Não informado', unidade: g.unidade, responsavel: atendimento.responsavel,
+            referencia: atendimento.referencia || g.pedido.referencia, data_atendimento: atendimento.data || hojeInput()
+        }, g.itens);
+        if (!id) break;
+        feitos.push(id);
     }
-
-    card.addEventListener('click', e => {
-        if (e.target.closest('.inf-abrir-obs')) {
-            const el = e.target.closest('.inf-peca');
-            el.classList.add('com-obs');
-            el.querySelector('[data-c="obs"]').focus();
-        }
-        if (e.target.closest('[data-enviar]')) enviar();
-    });
+    if (!feitos.length) return false;
+    const tudo = feitos.length === grupos.size;
+    avisarSalvo(tudo ? texto : 'Só uma parte foi salva. Confira a lista.', async () => { for (const id of feitos) if (!(await excluir(id))) break; }, env);
+    await env.aoMudar();
+    return tudo;
 }
 
-export async function excluirInforme(informe) {
-    const ok = await confirmar({
-        titulo: 'Excluir este informe?',
-        mensagem: `Atendimento de ${dataBR(informe.data_atendimento)}, técnico ${informe.tecnico}. Os itens dele voltam para "falta informar".`,
-        tipo: 'perigo', sim: 'Excluir', nao: 'Manter'
-    });
-    if (!ok) return false;
-    const { error } = await supabaseClient.rpc('excluir_informe', { informe: informe.id });
-    if (error) { toast(textoErro(error, 'Não foi possível excluir o informe.'), 'error'); return false; }
-    toast('Informe excluído.');
+// Troca (ou apaga, com novo = null) uma resposta, sem mexer nas outras do mesmo informe nem nos dados do atendimento
+async function trocarResposta({ pedido, informe, item }, novo, env) {
+    const livres = informe.itens.filter(i => !i.baixa_qtd);
+    const itens = [...livres.filter(i => i.id !== item.id).map(copiarItem), ...(novo ? [novo] : [])];
+    const cabecalho = cabecalhoDe(informe);
+    const vazio = !itens.length && livres.length === informe.itens.length;
+    if (vazio ? !(await excluir(informe.id)) : !(await salvar(pedido.id, informe.id, cabecalho, itens))) return false;
+    avisarSalvo(novo ? '✓ Resposta trocada' : '✓ Resposta apagada',
+        () => salvar(pedido.id, vazio ? null : informe.id, cabecalho, livres.map(copiarItem), true), env);
+    await env.aoMudar();
     return true;
+}
+
+export async function apagarResposta(resposta, env) {
+    if (await confirmar({
+        titulo: 'Apagar esta resposta?', tipo: 'perigo', sim: 'Apagar', nao: 'Manter',
+        mensagem: `${nomePeca(resposta.peca)}${resposta.peca.imei ? ` ${resposta.peca.imei}` : ''}: ${textoResposta(resposta.item, resposta.peca)}.`
+    })) await trocarResposta(resposta, null, env);
+}
+
+// --- Janelas ---
+// env: { responsaveis: [nomes], aoMudar: async () => {} (recarrega a tela) }
+function janela() {
+    const modal = abrirModal('', 'uso-card');
+    const card = modal.card;
+    return {
+        fechar: modal.fechar, card,
+        // Troca o conteúdo e liga os cliques: { seletor: função }
+        mostrar(topo, html, acoes) {
+            card.innerHTML = `<div class="modal-header visao-topo"><div>${topo}</div><button type="button" class="modal-close" data-fechar title="Fechar (Esc)">&times;</button></div>${html}`;
+            Object.entries(acoes).forEach(([sel, fn]) => card.querySelectorAll(sel).forEach(el =>
+                el.addEventListener(el.tagName === 'FORM' ? 'submit' : 'click', async e => {
+                    e.preventDefault();
+                    if (card.dataset.salvando) return; // dois toques seguidos não gravam duas vezes
+                    card.dataset.salvando = '1';
+                    try { await fn(el); } finally { delete card.dataset.salvando; }
+                })));
+            card.addEventListener('input', () => { const er = card.querySelector('.uso-erro'); if (er) er.textContent = ''; });
+            card.querySelector('input:not([type=date]), .uso-principal')?.focus();
+        },
+        erro(texto) { card.querySelector('.uso-erro').textContent = texto; }
+    };
+}
+const ERRO = '<div class="uso-erro" role="alert"></div>';
+
+// Pergunta o responsável só quando ainda não há um; depois fica lembrado neste computador
+function comResponsavel(j, env, continuar) {
+    if (atendimento.responsavel) return continuar();
+    const escolher = nome => {
+        atendimento.responsavel = nome;
+        try { localStorage.setItem(CHAVE_RESPONSAVEL, nome); } catch (e) { /* ignora */ }
+        return continuar();
+    };
+    const nomes = env.responsaveis || [];
+    j.mostrar('<strong>Quem é o responsável Ranor?</strong>', `<div class="small">Pergunto só desta vez. Depois dá para mudar em "alterar".</div>`
+        + (nomes.length ? nomes.map(n => `<button type="button" class="btn-neutral uso-botao" data-nome="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join('')
+            : `<form><label>Nome<input type="text" id="uso_resp" autocomplete="off"></label>${ERRO}<button class="uso-botao">Continuar</button></form>`), {
+        '[data-nome]': el => escolher(el.dataset.nome),
+        form: () => { const n = j.card.querySelector('#uso_resp').value.trim(); return n ? escolher(n) : j.erro('Digite o nome.'); }
+    });
+}
+
+// "O que aconteceu?" com um equipamento. resposta (opcional): troca uma resposta já dada.
+export function perguntarEquipamento(pedido, peca, env, resposta = null) {
+    const j = janela();
+    const topo = `${imeiHtml(peca.imei)}<div class="visao-sub">${escapeHtml([nomePeca(peca), pedido.referencia, pedido.destinatario].filter(Boolean).join(' · '))}</div>`;
+    let obs = resposta?.item.obs || '';
+
+    const responder = (situacao, extra = {}) => {
+        const item = { chave: peca.chave, situacao, qtd: 1, obs, ...extra };
+        const gravar = async () => {
+            const ok = resposta ? await trocarResposta(resposta, item, env)
+                : await gravarNovas([{ pedido, peca }], () => [item], `✓ Salvo: ${peca.imei ? `final ${peca.imei.slice(-4)}` : nomePeca(peca)}`, env);
+            if (ok) j.fechar();
+        };
+        return resposta ? gravar() : comResponsavel(j, env, gravar);
+    };
+
+    function oQueAconteceu() {
+        j.mostrar(topo, `<h3>O que aconteceu?</h3>
+            <button type="button" class="uso-botao uso-principal" data-r="instalou">Instalou</button>
+            <button type="button" class="btn-neutral uso-botao" data-r="devolver">Vai devolver</button>
+            <button type="button" class="link-btn" data-r="outra">Outra situação</button>
+            <button type="button" class="link-btn" data-r="obs">${obs ? 'Mudar observação' : '+ observação'}</button>
+            ${obs ? `<div class="small">Obs.: ${escapeHtml(obs)}</div>` : ''}`, {
+            '[data-r=instalou]': tirouOutro,
+            '[data-r=devolver]': () => responder('devolver'),
+            '[data-r=outra]': () => escrever('O que aconteceu com ele?', 'Ex.: ficou com o cliente, perdido, danificado', () => responder('outra')),
+            '[data-r=obs]': () => escrever('Observação', 'O que for importante a Ranor saber', oQueAconteceu, true)
+        });
+    }
+    function tirouOutro() {
+        j.mostrar(topo, `<h3>Tirou outro do lugar?</h3>
+            <form><label>IMEI do que foi tirado<input type="text" id="uso_removido" autocomplete="off" placeholder="Digite ou bipe" value="${escapeHtml(resposta?.item.imei_removido)}"></label>
+                ${ERRO}<button class="uso-botao">Salvar</button></form>
+            <button type="button" class="btn-neutral uso-botao" data-r="nao">Não tirou nenhum</button>
+            <button type="button" class="link-btn" data-r="ilegivel">Tirou, mas não dá para ler o IMEI</button>`, {
+            form: () => {
+                const imei = j.card.querySelector('#uso_removido').value.replace(/\s/g, '');
+                if (!imei) return j.erro('Digite o IMEI, ou toque em "Não tirou nenhum".');
+                if (imei === peca.imei) return j.erro('Esse é o IMEI do equipamento novo.');
+                return responder('trocado', { imei_removido: imei });
+            },
+            '[data-r=nao]': () => responder('instalado'),
+            '[data-r=ilegivel]': () => escrever('Como era o equipamento tirado?', 'Ex.: rastreador antigo, etiqueta apagada', () => responder('trocado'))
+        });
+    }
+    function escrever(titulo, dica, depois, opcional = false) {
+        j.mostrar(topo, `<h3>${titulo}</h3><form><label>Em poucas palavras<input type="text" id="uso_obs" autocomplete="off" placeholder="${dica}" value="${escapeHtml(obs)}"></label>
+            ${ERRO}<button class="uso-botao">${opcional ? 'Continuar' : 'Salvar'}</button></form>`, {
+            form: () => {
+                obs = j.card.querySelector('#uso_obs').value.trim();
+                return obs || opcional ? depois() : j.erro('Escreva o que aconteceu.');
+            }
+        });
+    }
+    oQueAconteceu();
+}
+
+// A mesma resposta para vários equipamentos. situacao: 'devolver' ou 'instalado'
+export function responderVarios(alvos, situacao, env, aoSalvar) {
+    const gravar = async j => {
+        const ok = await gravarNovas(alvos, a => [{ chave: a.peca.chave, situacao, qtd: 1 }], `✓ Salvo: ${alvos.length} equipamento${alvos.length === 1 ? '' : 's'}`, env);
+        j?.fechar();
+        if (ok) aoSalvar();
+    };
+    if (atendimento.responsavel) return gravar();
+    const j = janela();
+    return comResponsavel(j, env, () => gravar(j));
+}
+
+// Peças sem IMEI: só a exceção, o que sobrou e volta e as antigas que voltam
+export function perguntarSobras(pedidos, env) {
+    const linhas = pedidos.flatMap(pedido => pedido.pecas.filter(p => p.tipo === 'quantidade')
+        .map(peca => ({ pedido, peca, max: peca.falta + ficaram(pedido, peca.chave), devolver: 0, removida: 0 })));
+    const j = janela();
+    const passo = (i, campo, rotulo, max) => max ? `<div class="uso-passo"><span>${rotulo}</span><div>
+        <button type="button" class="btn-neutral" data-passo="${i},${campo},-1" aria-label="Menos">−</button><output id="uso_${campo}_${i}">0</output>
+        <button type="button" class="btn-neutral" data-passo="${i},${campo},1" aria-label="Mais">+</button></div></div>` : '';
+    j.mostrar('<strong>O que vai voltar?</strong><div class="visao-sub">Só o que sobrou ou foi tirado. O resto conta como usado.</div>', `
+        ${linhas.map((l, i) => `<div class="uso-peca"><b>${escapeHtml(l.peca.descricao)}</b> <span class="small">${escapeHtml([l.pedido.referencia, `enviadas: ${l.peca.qtd}`].filter(Boolean).join(' · '))}</span>
+            ${passo(i, 'devolver', 'Sobrou, vai voltar', l.max)}${passo(i, 'removida', 'Peça antiga tirada', 999)}</div>`).join('')}
+        <label>Observação (opcional)<input type="text" id="uso_obs" autocomplete="off"></label>
+        ${ERRO}<button type="button" class="uso-botao" data-salvar>Salvar</button>`, {
+        '[data-passo]': el => {
+            const [i, campo, n] = el.dataset.passo.split(',');
+            const l = linhas[i];
+            l[campo] = Math.max(0, Math.min(campo === 'devolver' ? l.max : 999, l[campo] + Number(n)));
+            j.card.querySelector(`#uso_${campo}_${i}`).textContent = l[campo];
+            j.erro('');
+        },
+        '[data-salvar]': () => {
+            const com = linhas.filter(l => l.devolver || l.removida);
+            if (!com.length) return j.erro('Use o + para dizer quantas peças voltam.');
+            const obs = j.card.querySelector('#uso_obs').value.trim();
+            return comResponsavel(j, env, async () => {
+                if (await gravarNovas(com, l => ['devolver', 'removida'].filter(s => l[s]).map(s => ({ chave: l.peca.chave, situacao: s, qtd: l[s], obs })), '✓ Salvo: peças que voltam', env)) j.fechar();
+            });
+        }
+    });
+}
+
+// Data, unidade, OS e responsável das próximas respostas
+export function alterarAtendimento(unidades, env, aoMudar) {
+    const j = janela();
+    const nomes = [...new Set([...(env.responsaveis || []), atendimento.responsavel].filter(Boolean))];
+    j.mostrar('<strong>Dados do atendimento</strong><div class="visao-sub">Valem para as próximas respostas.</div>', `<form>
+        <label>Data<input type="date" id="uso_data" max="${hojeInput()}" value="${atendimento.data || hojeInput()}"></label>
+        <label>Unidade<input type="text" id="uso_unidade" list="uso_unidades" autocomplete="off" placeholder="A do pedido" value="${escapeHtml(atendimento.unidade)}"></label>
+        <datalist id="uso_unidades">${unidades.map(u => `<option value="${escapeHtml(u)}">`).join('')}</datalist>
+        <label>OS/ticket, se for diferente do pedido<input type="text" id="uso_os" autocomplete="off" placeholder="A do pedido" value="${escapeHtml(atendimento.referencia)}"></label>
+        <label>Responsável Ranor${env.responsaveis?.length ? `<select id="uso_responsavel"><option value="">Perguntar ao salvar</option>${nomes.map(n => `<option${n === atendimento.responsavel ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>`
+            : `<input type="text" id="uso_responsavel" autocomplete="off" value="${escapeHtml(atendimento.responsavel)}">`}</label>
+        ${ERRO}<button class="uso-botao">Pronto</button></form>`, {
+        form: () => {
+            const v = id => j.card.querySelector(id).value.trim();
+            const ruim = problemaData(v('#uso_data'), { rotulo: 'A data' });
+            if (ruim) return j.erro(ruim);
+            Object.assign(atendimento, { data: v('#uso_data') === hojeInput() ? '' : v('#uso_data'), unidade: v('#uso_unidade'), referencia: v('#uso_os'), responsavel: v('#uso_responsavel') });
+            try { localStorage.setItem(CHAVE_RESPONSAVEL, atendimento.responsavel); } catch (e) { /* ignora */ }
+            j.fechar();
+            aoMudar();
+        }
+    });
 }

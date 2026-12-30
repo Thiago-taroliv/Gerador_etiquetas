@@ -1,8 +1,7 @@
-// Painel > Retornos (BETA): o que os informes dizem que vai voltar, o que falta informar, o que está com o técnico
-// e o que precisa ser resolvido. A Ranor dá baixa aqui quando o material chega. Dados e regras: sql/informes.sql.
+// Painel > Retornos (BETA): o que vai voltar, o que está com o técnico (sem resposta) e o que precisa ser resolvido. A Ranor dá baixa aqui quando o material chega. Dados e regras: sql/informes.sql.
 import { supabaseClient, escapeHtml } from './config.js';
 import { desfazerRetorno } from './db.js';
-import { abrirInforme, nomePeca, textoResposta, textoBaixa, textoErro } from './informe.js';
+import { perguntarEquipamento, equipamentosComTecnico, respostasDo, nomePeca, textoResposta, textoBaixa, textoErro } from './informe.js';
 import { pedirCampos, confirmar } from './dialogo.js';
 import { hojeInput, deInput, problemaData, dataBR } from './datas.js';
 import { abrirVisualizacaoEnvio } from './envioView.js';
@@ -12,8 +11,7 @@ import { config } from './configuracoes.js';
 const DIA = 864e5;
 const GRUPOS = {
     voltar: { rotulo: 'Vão voltar', explica: 'Informados como devolução ou removidos, ainda não chegaram' },
-    informar: { rotulo: 'Falta informar', explica: 'Pedidos entregues sem resposta sobre o uso' },
-    tecnico: { rotulo: 'Com o técnico', explica: 'Não usados que ficaram com ele' },
+    tecnico: { rotulo: 'Com o técnico', explica: 'Entregues, ainda sem informar o uso' },
     resolver: { rotulo: 'Para resolver', explica: 'Perdido, com o cliente ou outra situação' },
     concluido: { rotulo: 'Concluídos', explica: 'Recebidos na Ranor ou resolvidos' }
 };
@@ -26,22 +24,19 @@ const estado = { grupo: 'voltar', agrupar: 'tecnico', tipo: '', busca: '', abert
 function linhas() {
     const agora = Date.now();
     return pedidos.flatMap(p => {
-        const peca = chave => p.pecas.find(x => x.chave === chave);
         const base = { pedido: p, tecnico: (p.destinatario || '').trim() || 'Sem destinatário' };
-        const respostas = p.informes.flatMap(f => f.itens.map(i => {
+        const respostas = respostasDo(p).map(({ item: i, informe: f, peca: pc }) => {
             const falta = i.qtd - i.baixa_qtd;
-            const grupo = i.situacao === 'ficou' ? 'tecnico'
-                : i.situacao === 'outra' ? (falta ? 'resolver' : 'concluido')
+            const grupo = i.situacao === 'outra' ? (falta ? 'resolver' : 'concluido')
                 : ['trocado', 'devolver', 'removida'].includes(i.situacao) ? (falta ? 'voltar' : 'concluido') : null;
-            const pc = peca(i.chave) || { descricao: 'Item', tipo: 'quantidade' };
             return {
                 ...base, grupo, item: i, informe: f, peca: pc, qtd: falta || i.qtd, tecnico: f.tecnico, unidade: f.unidade, em: f.data_atendimento,
                 // O que se espera receber: o removido, não o que foi enviado
                 imei: i.situacao === 'trocado' ? i.imei_removido : pc.imei
             };
-        }));
-        const semResposta = p.fase !== 'entregue' ? [] : p.pecas.filter(x => x.falta).map(x => (
-            { ...base, grupo: 'informar', peca: x, qtd: x.falta, unidade: x.unidade || p.unidade, em: p.entregue_em, imei: x.imei }));
+        });
+        const semResposta = p.fase !== 'entregue' ? [] : equipamentosComTecnico(p).map(x => (
+            { ...base, grupo: 'tecnico', peca: x, qtd: 1, unidade: x.unidade || p.unidade, em: p.entregue_em, imei: x.imei }));
         const antigos = p.pecas.filter(x => x.recebido_antes).map(x => (
             { ...base, grupo: 'concluido', antigo: x.recebido_antes, peca: x, qtd: 1, unidade: x.unidade || p.unidade, em: x.recebido_antes.em, imei: x.imei }));
         return [...respostas, ...semResposta, ...antigos];
@@ -117,7 +112,7 @@ function grupoHtml(g) {
             <span class="retornos-resumo"><b>${g.n}</b> ${g.n === 1 ? 'item' : 'itens'}${estado.grupo !== 'concluido' && g.maisAntigo ? ` · mais antigo há ${g.maisAntigo} dias` : ''}</span>
         </summary>
         <div class="table-wrap"><table class="data-table retornos-tabela"><thead><tr>
-            <th>Pedido</th><th>${estado.grupo === 'informar' ? 'Entrega' : 'Atendimento'}</th><th>${estado.agrupar === 'tecnico' ? 'Unidade' : 'Técnico'}</th>
+            <th>Pedido</th><th>${estado.grupo === 'tecnico' ? 'Entrega' : 'Atendimento'}</th><th>${estado.agrupar === 'tecnico' ? 'Unidade' : 'Técnico'}</th>
             <th>Item</th><th>${estado.grupo === 'voltar' ? 'IMEI que volta' : 'IMEI'}</th><th>Situação</th><th></th>
         </tr></thead><tbody>${g.lista.map(linhaHtml).join('')}</tbody></table></div>
     </details>`;
@@ -128,14 +123,13 @@ function linhaHtml(l) {
     const id = escapeHtml(pedido.id);
     const os = informe?.referencia && informe.referencia !== pedido.referencia ? `<br><small>usado na OS ${escapeHtml(informe.referencia)}</small>` : '';
     const obs = [item?.obs, informe?.obs, item?.baixa_obs || l.antigo?.obs].filter(Boolean);
-    const acao = l.grupo === 'informar' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}')">Informar</button>`
-        : l.grupo === 'tecnico' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}')">Atualizar</button>`
+    const acao = l.grupo === 'tecnico' ? `<button class="btn-sm btn-neutral" onclick="retornosInformar('${id}', '${escapeHtml(l.peca.chave)}')">Informar</button>`
         : l.grupo === 'concluido' ? `<button class="link-btn" onclick="${l.antigo ? `retornosDesfazerAntigo('${l.antigo.id}')` : `retornosDesfazer(${item.id})`}">desfazer</button>`
         : `<button class="btn-sm btn-neutral" onclick="retornosBaixa(${item.id})">${l.grupo === 'resolver' ? 'Resolvido' : 'Recebido'}</button>
            ${item.baixa_qtd ? `<button class="link-btn" onclick="retornosDesfazer(${item.id})">desfazer</button>` : ''}`;
     return `<tr>
         <td><a href="#" onclick="event.preventDefault(); retornosVerEnvio('${id}')">${escapeHtml(pedido.referencia || 'sem referência')}</a>${os}</td>
-        <td class="col-date">${dataBR(l.em)}${l.grupo !== 'concluido' && l.dias ? `<br><small class="${l.dias >= 30 ? 'texto-alerta' : ''}">há ${l.dias} dias</small>` : ''}</td>
+        <td class="col-date">${dataBR(l.em)}${l.grupo !== 'concluido' && l.dias ? `<br><small class="${l.dias > (l.grupo === 'tecnico' ? config('retorno_prazo_dias') : 30) ? 'texto-alerta' : ''}">há ${l.dias} dias</small>` : ''}</td>
         <td>${escapeHtml(estado.agrupar === 'tecnico' ? l.unidade : l.tecnico)}</td>
         <td>${l.peca.tipo === 'quantidade' ? `<b>${l.qtd}×</b> ` : ''}${escapeHtml(nomePeca(l.peca))}</td>
         <td class="mono">${escapeHtml(l.imei) || '<span class="visao-vazio">sem IMEI</span>'}</td>
@@ -165,9 +159,10 @@ window.retornosAbrir = el => {
     if (el.open) estado.abertos.add(el.dataset.grupo); else estado.abertos.delete(el.dataset.grupo);
 };
 window.retornosVerEnvio = id => abrirVisualizacaoEnvio(id);
-window.retornosInformar = id => {
+window.retornosInformar = (id, chave) => {
     const p = pedidos.find(x => x.id === id);
-    if (p) abrirInforme(p, { responsaveis: config('responsaveis_acompanhamento') || [], aoSalvar: () => renderRetornos(alvo, true) });
+    const peca = p?.pecas.find(x => x.chave === chave);
+    if (peca) perguntarEquipamento(p, peca, { responsaveis: config('responsaveis_acompanhamento') || [], aoMudar: () => renderRetornos(alvo, true) });
 };
 
 window.retornosBaixa = async id => {
@@ -207,7 +202,7 @@ window.retornosDesfazer = async id => {
 
 // Recebidos marcados na primeira versão desta tela (tabela retornos)
 window.retornosDesfazerAntigo = async id => {
-    if (!(await confirmar({ titulo: 'Desfazer o recebimento?', mensagem: 'O item volta para "Falta informar".', sim: 'Desfazer', nao: 'Manter' }))) return;
+    if (!(await confirmar({ titulo: 'Desfazer o recebimento?', mensagem: 'O item volta para "Com o técnico".', sim: 'Desfazer', nao: 'Manter' }))) return;
     if (!(await desfazerRetorno(id))) toast('Não foi possível desfazer.', 'error');
     renderRetornos(alvo, true);
 };

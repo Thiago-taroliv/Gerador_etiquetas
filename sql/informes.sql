@@ -152,7 +152,8 @@ language sql stable security definer set search_path = '' as $$
     select fase in ('despachado', 'entregue') and (saiu_em at time zone 'America/Sao_Paulo')::date >= public.informes_desde()
 $$;
 
--- Peças de um pedido com o que já foi informado, e os informes. falta: quantas peças ainda não têm resposta.
+-- Peças de um pedido com o que já foi informado, e os informes.
+-- falta (do pedido): equipamentos com o técnico, sem resposta. Peça sem IMEI não conta: vale como usada até alguém avisar que sobrou.
 create or replace function public.uso_do_pedido(pedido text, dados jsonb) returns jsonb
 language sql stable security definer set search_path = '' as $$
     with respostas as (
@@ -166,7 +167,8 @@ language sql stable security definer set search_path = '' as $$
         left join public.retornos r on r.historico_id = pedido and r.chave = p.retorno_chave
     )
     select jsonb_build_object(
-        'falta', coalesce((select sum(case when antigo_id is null then greatest(qtd - informado, 0) else 0 end) from pecas), 0),
+        'falta', (select count(*) from pecas p where antigo_id is null and tipo <> 'quantidade'
+                  and (informado < qtd or exists (select 1 from respostas t where t.chave = p.chave and t.situacao = 'ficou'))),
         'pecas', coalesce((select jsonb_agg(jsonb_build_object(
             'chave', chave, 'tipo', tipo, 'descricao', descricao, 'imei', imei, 'com_chip', com_chip, 'unidade', unidade, 'qtd', qtd,
             'falta', case when antigo_id is null then greatest(qtd - informado, 0) else 0 end,
@@ -182,7 +184,7 @@ revoke all on function public.informes_desde(), public.informe_autor(), public.p
     public.pedido_no_controle(text, timestamptz), public.uso_do_pedido(text, jsonb) from public, anon, authenticated;
 
 -- 3) Tela de acompanhamento: o mesmo que acompanhamento_pedidos (perfis.sql) + peças com IMEI e informes.
--- Entregue há mais de 60 dias continua aparecendo enquanto faltar informar alguma peça.
+-- Entregue há mais de 60 dias continua aparecendo enquanto houver equipamento com o técnico.
 create or replace function public.acompanhamento_tecnico(busca text default '') returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -239,6 +241,7 @@ begin
     return jsonb_build_object(
         'pedidos', pedidos,
         'sites', (select valor from public.configuracoes where chave = 'rastreio_links'),
+        'prazo', (select valor from public.configuracoes where chave = 'retorno_prazo_dias'),
         'responsaveis', (select valor from public.configuracoes where chave = 'responsaveis_acompanhamento'));
 end $$;
 

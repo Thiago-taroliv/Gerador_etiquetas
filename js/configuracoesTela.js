@@ -129,6 +129,13 @@ const CARTOES = {
         limpar: v => semRepetir(v),
         validar: () => null
     },
+    retorno_prazo_dias: {
+        titulo: 'Equipamento parado com o técnico',
+        ajuda: 'Depois de quantos dias sem informar o uso o equipamento ganha destaque, na tela dos usuários e no Painel.',
+        campos: v => `<div class="cfg-linha"><input type="number" min="1" value="${v}" oninput="cfgValor('retorno_prazo_dias', parseInt(this.value))" style="width:90px"> dias</div>`,
+        limpar: v => v,
+        validar: v => v >= 1 ? null : 'Informe pelo menos 1 dia.'
+    },
     rastreio_links: {
         titulo: 'Sites de rastreio',
         ajuda: 'Site de cada transportadora, para abrir o rastreio direto da tela "Marcar entregas". O nome é comparado com a transportadora do pedido. Se a URL tiver {codigo}, ele é trocado pelo código de rastreio; senão, o site abre e o código vai para a área de transferência (é só colar).',

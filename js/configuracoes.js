@@ -40,6 +40,8 @@ export const PADROES = {
     retornos_desde: '2026-11-24',
     // Opções de "Responsável Ranor" no informe de uso e retorno. Lista vazia: o nome é digitado.
     responsaveis_acompanhamento: [],
+    // Dias com o técnico, sem resposta, até o equipamento ganhar destaque
+    retorno_prazo_dias: 15,
     // Sites de rastreio por transportadora (o nome é comparado com a transportadora do pedido).
     // Na URL, {codigo} é trocado pelo código de rastreio; sem ele, o site abre e o código vai para a área de transferência.
     rastreio_links: [

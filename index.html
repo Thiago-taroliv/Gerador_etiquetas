@@ -49,12 +49,20 @@
                 <h1>Acompanhamento de pedidos</h1>
                 <span id="acomp_atualizado" class="small" role="status"></span>
             </div>
+            <div id="acomp_abas" class="acomp-abas" style="display: none;"></div>
+            <!-- INFORMAR USO (js/usoTecnico.js) -->
+            <div id="acomp_uso" style="display: none;">
+                <input id="uso_busca" class="uso-busca" type="text" autocomplete="off" aria-label="Final do IMEI, OS ou nome do técnico" placeholder="Final do IMEI, OS ou nome do técnico">
+                <div id="uso_corpo"></div>
+            </div>
+            <div id="acomp_pedidos">
             <div class="acomp-busca">
                 <input id="acomp_busca" type="text" aria-label="Buscar pedido" placeholder="Buscar por OS/ticket, destinatário, unidade, rastreio ou IMEI...">
                 <button type="button" id="acomp_atualizar" class="btn-outline">Atualizar</button>
             </div>
             <div id="acomp_fases" class="acomp-fases"></div>
             <div id="acomp_lista"><div class="empty-state">Carregando...</div></div>
+            </div>
         </main>
     </div>
 
