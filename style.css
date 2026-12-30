@@ -2234,3 +2234,8 @@ input[type=text].uso-busca { font-size: 19px; min-height: 58px; margin: 0 0 10px
 @media (max-width: 600px) { .visao-overlay:has(> .uso-card) { align-items: flex-end; padding: 0; } .modal-card.uso-card { max-width: none; border-radius: 16px 16px 0 0; } }
 /* No celular as perguntas abrem embaixo: o aviso com "Desfazer" fica no topo, sem cobrir os botões */
 @media (max-width: 600px) { .toast-container { top: 12px; bottom: auto; } }
+.uso-agrupar { display: flex; gap: 6px; margin-bottom: 10px; }
+.uso-bloco { margin-bottom: 14px; }
+.uso-bloco-topo { display: flex; justify-content: space-between; align-items: center; gap: 4px 10px; min-height: 34px; font-size: 15px; }
+.uso-bloco-topo > div { min-width: 0; overflow-wrap: anywhere; }
+.uso-bloco-topo .link-btn { flex-shrink: 0; margin: 0; }

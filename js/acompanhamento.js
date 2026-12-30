@@ -8,7 +8,7 @@ import { PADROES, siteRastreio, urlRastreio } from './configuracoes.js';
 import { dataBR } from './datas.js';
 import { toast } from './toast.js';
 import { equipamentosComTecnico, respostasDo, nomePeca, imeiHtml, textoResposta, textoBaixa } from './informe.js';
-import { iniciarUso, desenharUso, abrirTecnicoDo, totalComTecnicos } from './usoTecnico.js';
+import { iniciarUso, desenharUso, abrirGrupoDo, totalComTecnicos } from './usoTecnico.js';
 
 const POR_VEZ = 40;
 const ATUALIZAR_MS = 60000;
@@ -220,7 +220,7 @@ async function aoClicar(e) {
     const informar = e.target.closest('[data-informar]');
     if (informar) {
         const p = [...encontrados, ...recentes].find(x => x.id === informar.dataset.informar);
-        if (p) { mudarAba('uso'); abrirTecnicoDo(p); }
+        if (p) { mudarAba('uso'); abrirGrupoDo(p); }
         return;
     }
     const rastrear = e.target.closest('[data-rastrear]');

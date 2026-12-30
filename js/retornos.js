@@ -70,12 +70,13 @@ function desenhar() {
 
     const grupos = new Map();
     visiveis.forEach(l => {
-        const k = l[estado.agrupar];
+        // Por envio, a chave é o pedido: duas OS iguais (ou sem OS) não se misturam
+        const k = estado.agrupar === 'envio' ? l.pedido.id : l[estado.agrupar];
         if (!grupos.has(k)) grupos.set(k, []);
         grupos.get(k).push(l);
     });
-    const ordenados = [...grupos].map(([nome, lista]) => ({
-        nome, lista: lista.sort((a, b) => b.dias - a.dias), n: soma(lista), maisAntigo: Math.max(...lista.map(l => l.dias))
+    const ordenados = [...grupos].map(([chave, lista]) => ({
+        chave, nome: estado.agrupar === 'envio' ? `${lista[0].pedido.referencia || 'Sem OS'} · ${(lista[0].pedido.destinatario || '').trim() || 'Sem destinatário'}` : chave, lista: lista.sort((a, b) => b.dias - a.dias), n: soma(lista), maisAntigo: Math.max(...lista.map(l => l.dias))
     })).sort((a, b) => b.maisAntigo - a.maisAntigo || a.nome.localeCompare(b.nome, 'pt-BR'));
 
     const opcao = (campo, v, rotulo) => `<option value="${escapeHtml(v)}"${estado[campo] === v ? ' selected' : ''}>${escapeHtml(rotulo)}</option>`;
@@ -93,7 +94,7 @@ function desenhar() {
         </div>
         <div class="painel-filtros">
             <select class="kanban-filtro" onchange="retornosFiltro('agrupar', this.value)" title="Agrupar">
-                ${opcao('agrupar', 'tecnico', 'Por técnico')}${opcao('agrupar', 'unidade', 'Por unidade')}
+                ${opcao('agrupar', 'tecnico', 'Por técnico')}${opcao('agrupar', 'envio', 'Por envio')}${opcao('agrupar', 'unidade', 'Por unidade')}
             </select>
             <select class="kanban-filtro" onchange="retornosFiltro('tipo', this.value)" title="Tipo">
                 ${opcao('tipo', '', 'Todos os tipos')}${tipos.map(t => opcao('tipo', t, t)).join('')}
@@ -106,7 +107,7 @@ function desenhar() {
 }
 
 function grupoHtml(g) {
-    return `<details class="retornos-grupo"${estado.abertos.has(g.nome) ? ' open' : ''} data-grupo="${escapeHtml(g.nome)}" ontoggle="retornosAbrir(this)">
+    return `<details class="retornos-grupo"${estado.abertos.has(g.chave) ? ' open' : ''} data-grupo="${escapeHtml(g.chave)}" ontoggle="retornosAbrir(this)">
         <summary>
             <span class="retornos-nome">${escapeHtml(g.nome)}</span>
             <span class="retornos-resumo"><b>${g.n}</b> ${g.n === 1 ? 'item' : 'itens'}${estado.grupo !== 'concluido' && g.maisAntigo ? ` · mais antigo há ${g.maisAntigo} dias` : ''}</span>
