@@ -7,8 +7,8 @@ import { hojeInput, deInput, problemaData, dataBR } from './datas.js';
 import { abrirVisualizacaoEnvio } from './envioView.js';
 import { toast } from './toast.js';
 import { icone } from './icones.js';
-import { seloNome } from './usoTecnico.js';
-import { config } from './configuracoes.js';
+import { seloNome, norm } from './usoTecnico.js';
+import { config, nomeUnico } from './configuracoes.js';
 
 const DIA = 864e5;
 const GRUPOS = {
@@ -43,7 +43,7 @@ function linhas() {
             { ...base, grupo: 'concluido', antigo: x.recebido_antes, peca: x, qtd: 1, unidade: x.unidade || p.unidade, em: x.recebido_antes.em, imei: x.imei }));
         return [...respostas, ...semResposta, ...antigos];
     }).filter(l => l.grupo).map(l => ({
-        ...l, unidade: (l.unidade || '').trim() || 'Sem unidade', dias: l.em ? Math.max(0, Math.floor((agora - new Date(l.em)) / DIA)) : 0
+        ...l, tecnico: nomeUnico(l.tecnico, config('nomes_iguais')), unidade: (l.unidade || '').trim() || 'Sem unidade', dias: l.em ? Math.max(0, Math.floor((agora - new Date(l.em)) / DIA)) : 0
     }));
 }
 
@@ -65,7 +65,7 @@ export async function renderRetornos(el, recarregar = false) {
 function desenhar() {
     const termo = estado.busca.trim().toLowerCase();
     const todas = linhas().filter(l => (!estado.tipo || l.pedido.tipo === estado.tipo)
-        && (!termo || [l.tecnico, l.unidade, l.imei, l.peca.imei, l.peca.descricao, l.pedido.referencia, l.informe?.referencia, l.informe?.responsavel]
+        && (!termo || [l.tecnico, l.pedido.destinatario, l.unidade, l.imei, l.peca.imei, l.peca.descricao, l.pedido.referencia, l.informe?.referencia, l.informe?.responsavel]
             .join(' ').toLowerCase().includes(termo)));
     const soma = lista => lista.reduce((s, l) => s + l.qtd, 0);
     const visiveis = todas.filter(l => l.grupo === estado.grupo);
@@ -73,12 +73,12 @@ function desenhar() {
     const grupos = new Map();
     visiveis.forEach(l => {
         // Por envio, a chave é o pedido: duas OS iguais (ou sem OS) não se misturam
-        const k = estado.agrupar === 'envio' ? l.pedido.id : l[estado.agrupar];
+        const k = estado.agrupar === 'envio' ? l.pedido.id : norm(l[estado.agrupar]);
         if (!grupos.has(k)) grupos.set(k, []);
         grupos.get(k).push(l);
     });
     const ordenados = [...grupos].map(([chave, lista]) => ({
-        chave, nome: estado.agrupar === 'envio' ? `${lista[0].pedido.referencia || 'Sem OS'} · ${(lista[0].pedido.destinatario || '').trim() || 'Sem destinatário'}` : chave, lista: lista.sort((a, b) => b.dias - a.dias), n: soma(lista), maisAntigo: Math.max(...lista.map(l => l.dias))
+        chave, nome: estado.agrupar === 'envio' ? `${lista[0].pedido.referencia || 'Sem OS'} · ${(lista[0].pedido.destinatario || '').trim() || 'Sem destinatário'}` : lista[0][estado.agrupar], lista: lista.sort((a, b) => b.dias - a.dias), n: soma(lista), maisAntigo: Math.max(...lista.map(l => l.dias))
     })).sort((a, b) => b.maisAntigo - a.maisAntigo || a.nome.localeCompare(b.nome, 'pt-BR'));
 
     const opcao = (campo, v, rotulo) => `<option value="${escapeHtml(v)}"${estado[campo] === v ? ' selected' : ''}>${escapeHtml(rotulo)}</option>`;

@@ -242,7 +242,8 @@ begin
         'pedidos', pedidos,
         'sites', (select valor from public.configuracoes where chave = 'rastreio_links'),
         'prazo', (select valor from public.configuracoes where chave = 'retorno_prazo_dias'),
-        'responsaveis', (select valor from public.configuracoes where chave = 'responsaveis_acompanhamento'));
+        'responsaveis', (select valor from public.configuracoes where chave = 'responsaveis_acompanhamento'),
+        'nomes', (select valor from public.configuracoes where chave = 'nomes_iguais'));
 end $$;
 
 -- 4) Grava um informe novo (informe = null) ou corrige um existente.

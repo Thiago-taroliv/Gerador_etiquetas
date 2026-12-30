@@ -136,6 +136,16 @@ const CARTOES = {
         limpar: v => v,
         validar: v => v >= 1 ? null : 'Informe pelo menos 1 dia.'
     },
+    nomes_iguais: {
+        titulo: 'Nomes do mesmo técnico',
+        ajuda: 'Junta, no acompanhamento e nos Retornos, o técnico que aparece com nomes diferentes nos pedidos. Uma pessoa por linha, com os nomes separados por "=". O primeiro é o que aparece. Ex.: JOSE DA SILVA SANTOS = JOSE SILVA. Os pedidos não são alterados.',
+        campos: v => `<textarea rows="${Math.max(3, v.length + 1)}" oninput="cfgValor('nomes_iguais', this.value.split(/\\n/))">${escapeHtml(v.join('\n'))}</textarea>`,
+        limpar: v => v.map(l => l.split('=').map(n => n.trim()).filter(Boolean).join(' = ')).filter(Boolean),
+        validar: v => {
+            const ruim = v.find(l => !l.includes('='));
+            return ruim ? `"${ruim}": separe os nomes com "=".` : null;
+        }
+    },
     rastreio_links: {
         titulo: 'Sites de rastreio',
         ajuda: 'Site de cada transportadora, para abrir o rastreio direto da tela "Marcar entregas". O nome é comparado com a transportadora do pedido. Se a URL tiver {codigo}, ele é trocado pelo código de rastreio; senão, o site abre e o código vai para a área de transferência (é só colar).',

@@ -21,7 +21,7 @@ let encontrados = [];    // trazidos pela busca no banco (qualquer data)
 let sites = null;
 let aba = 'pedidos';     // 'pedidos' (estágio) | 'uso' (informar uso)
 // O que a aba "Informar uso" precisa daqui
-const uso = { pedidos: () => recentes, responsaveis: [], prazo: PADROES.retorno_prazo_dias, aoMudar: () => recarregarTudo() };
+const uso = { pedidos: () => recentes, responsaveis: [], prazo: PADROES.retorno_prazo_dias, nomes: PADROES.nomes_iguais, aoMudar: () => recarregarTudo() };
 let fase = '';           // '' = todas
 let limite = POR_VEZ;
 let atualizadoEm = null;
@@ -44,6 +44,7 @@ async function buscarNoBanco(busca) {
     sites = data.sites || PADROES.rastreio_links;
     uso.responsaveis = data.responsaveis || [];
     uso.prazo = data.prazo || PADROES.retorno_prazo_dias;
+    uso.nomes = data.nomes || PADROES.nomes_iguais;
     return data.pedidos;
 }
 

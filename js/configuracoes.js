@@ -42,6 +42,8 @@ export const PADROES = {
     responsaveis_acompanhamento: [],
     // Dias com o técnico, sem resposta, até o equipamento ganhar destaque
     retorno_prazo_dias: 15,
+    // Técnicos com mais de um nome nos pedidos: "nome que aparece = outro nome = outro nome"
+    nomes_iguais: ['EFRAIN ANDRIEL CAETENI NASCIMENTO = EFRAIN ANDRIEL', 'BRUNO - (JR SOLUCOES) = BRUNO JR'],
     // Sites de rastreio por transportadora (o nome é comparado com a transportadora do pedido).
     // Na URL, {codigo} é trocado pelo código de rastreio; sem ele, o site abre e o código vai para a área de transferência.
     rastreio_links: [
@@ -133,6 +135,12 @@ export function semRepetir(nomes) {
 export const transportadoras = () => semRepetir(salvas.has('transportadoras')
     ? [...config('transportadoras'), config('transportadora_padrao')]
     : [...PADROES.transportadoras, config('transportadora_padrao'), ...(usadas || [])]);
+
+// Nome que representa o técnico no acompanhamento e nos retornos (o pedido continua com o nome original)
+export function nomeUnico(nome, iguais) {
+    const linha = (iguais || []).map(l => l.split('=').map(n => n.trim())).find(nomes => nomes.some(n => normNome(n) && normNome(n) === normNome(nome)));
+    return linha ? linha.find(Boolean) : nome;
+}
 
 export const mesmaTransportadora = (a, b) => normNome(a) === normNome(b);
 

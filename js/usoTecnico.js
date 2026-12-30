@@ -3,23 +3,25 @@
 import { $, escapeHtml } from './config.js';
 import { dataBR } from './datas.js';
 import { icone } from './icones.js';
+import { nomeUnico } from './configuracoes.js';
 import {
     atendimento, equipamentosComTecnico, respostasDo, perguntarEquipamento, perguntarSobras, responderVarios,
     alterarAtendimento, apagarResposta, nomePeca, imeiHtml, textoResposta, textoBaixa
 } from './informe.js';
 
 const DIA = 864e5;
-const norm = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+// Mesmo nome escrito de outro jeito (maiúsculas, acentos, pontuação, espaços) é a mesma pessoa
+export const norm = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const SEM_NOME = 'Sem destinatário';
 
-let env = null;       // { pedidos(), responsaveis, prazo, aoMudar }
+let env = null;       // { pedidos(), responsaveis, prazo, nomes, aoMudar }
 const CHAVE_AGRUPAR = 'uso_agrupar';
 let agrupar = 'tecnico'; // 'tecnico' | 'envio' (lembrado neste computador)
 try { if (localStorage.getItem(CHAVE_AGRUPAR) === 'envio') agrupar = 'envio'; } catch (e) { /* ignora */ }
 let aberto = null;    // chave do grupo aberto: o técnico (nome normalizado) ou o id do pedido
 let marcados = null;  // Set de "pedido|peça" enquanto marca várias
 
-const nomeTecnico = p => (p.destinatario || '').trim() || SEM_NOME;
+const nomeTecnico = p => nomeUnico((p.destinatario || '').trim(), env.nomes) || SEM_NOME;
 const nomeEnvio = p => p.referencia || 'Sem OS';
 const chaveGrupo = p => agrupar === 'envio' ? p.id : norm(nomeTecnico(p));
 const idDe = a => `${a.pedido.id}|${a.peca.chave}`;
